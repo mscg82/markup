@@ -126,6 +126,7 @@
   "busy.scaling": "Resizing the background…",
   "busy.failed": "Could not resize the background.",
   "busy.restoring": "Loading the saved work…",
+  "busy.opening": "Opening the image…",
   "busy.importing": "Importing the status…",
   "busy.snapshot": "Restoring the snapshot…",
   "busy.replaying": "Updating the drawing…",
