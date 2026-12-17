@@ -125,6 +125,7 @@
   "scaledlg.needClear": "Lo sfondo può essere ridimensionato solo se non ci sono segni di disegno.\n\nPrima cancella il disegno (il pulsante Cancella rimuove il disegno e mantiene lo sfondo e i suoi passaggi di ridimensionamento e ritaglio), poi riprova.",
   "busy.scaling": "Ridimensionamento dello sfondo…",
   "busy.failed": "Impossibile ridimensionare lo sfondo.",
+  "busy.restoring": "Caricamento del lavoro salvato…",
   "msg.scaled": "Sfondo ridimensionato a {w} × {h} px.",
   "menu.settings": "Impostazioni",
   "menu.reload": "Ricarica applicazione",

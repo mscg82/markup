@@ -270,9 +270,12 @@ html.tb-left #menuList,html.tb-left #shapesList,html.tb-left #stencilsList,html.
 .spb svg{width:16px;height:16px}
 #spMove{cursor:grab}
 
-/* busy overlay (background resize in a worker): blocks the page and shows a spinner */
+/* busy overlay (background resize in a worker, restore at startup): blocks the page and shows a spinner */
 #busy{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
 #busy[hidden]{display:none}
+#busy:focus{outline:none}
+#busy.late{animation:busyIn .15s .3s both}   /* blocks the input at once, shows itself only if the job lasts */
+@keyframes busyIn{from{opacity:0}}
 .busy-box{background:var(--bar);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:18px 22px;display:flex;flex-direction:column;align-items:center;gap:12px;min-width:200px}
 .busy-box p{margin:0}
 .spinner{width:36px;height:36px;border:4px solid var(--line);border-top-color:var(--ink);border-radius:50%;animation:spin .9s linear infinite}

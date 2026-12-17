@@ -140,7 +140,7 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   `resampleAsync()` can build a Web Worker from their `toString()`. `applyScaleDialog()` shows the `#busy` overlay
   (spinner + Cancel), runs the worker, stores the result in `scaleCache` and then applies the op, which finds it cached.
   Without Worker support it falls back to the synchronous `resampleCanvas()`. Replaying a history that contains a scale
-  op (undo past it, import, reload) is still synchronous.
+  op (undo past it, import) is still synchronous; the startup restore uses the worker (see Startup restore).
 - Spotlight: the crop selector (`crop` object, `startSelect(kind)` with `cropKind` 'crop'|'spot') also creates the
   spotlight; the floating box is `#spot` (`spotBox`/`spotCv`, state `spot`), created by `createSpot()`, a live view (not
   a picture): `drawSpot()` redraws it from `bg`/`L` (scheduled by `render()`), and `spotRect()` shifts its region
@@ -222,10 +222,22 @@ that ask are therefore async (`clearWork`, `openImageFile`, `createEmptyImage`, 
 
 ### Busy overlay
 
-`showBusy(text,cancel)` / `hideBusy()` show `#busy` (spinner + Cancel, Escape cancels) over the whole page so nothing
-can change the history during a background job. Currently used by Resize background.
+`showBusy(text,cancel,late)` / `hideBusy()` show `#busy` (spinner + Cancel, Escape cancels) over the whole page so nothing
+can change the history during a background job; the window keydown handler and the paste listener ignore input while it
+is shown. Without `cancel` the Cancel button is hidden and Escape does nothing. With `late` (class `late`) the overlay
+blocks input at once but fades in only after 0.3 s, so quick jobs do not flash it. Used by Resize background and by the
+startup restore.
+
+### Startup restore
+
+`restore()` (async, called at the end of startup) shows `#busy` (`busy.restoring`, no Cancel, `late`), loads and decodes
+`markup.bg`, then runs `replayAsync()`. `replay()` is a thin loop over the generator `replaySteps()`, which yields `null`
+after each drawn op and `{b,o}` just before each scale op; `replayAsync()` drives the same generator, resamples scale ops
+in the worker (`resampleAsync()`, result into `scaleCache`, so `scaleBg()` finds it) and pauses for a frame every ~40 ms
+of drawing so the spinner keeps turning. Keep any change to the replay inside `replaySteps()` so both paths stay equal.
+A single fill or op longer than a slice still blocks for its own duration.
 
 ## Ideas not yet done
 
 Fill option for shapes, remembering the selected tool, a text tool, an offline-update notification, moving the replay of
-resize ops to the worker as well.
+resize ops to the worker for undo and import as well (the startup restore already does it).

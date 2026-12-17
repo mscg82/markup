@@ -386,7 +386,12 @@ function applyResizeOp(o){   // applies one resize operation to the current back
 // starts from this canvas instead of redoing the resizes. It is valid while bg0 and the cached operations are the same.
 let bgCache=null;   // {src:bg0, ops:[...], bg:canvas}
 function syncBgCache(){if(ops.every(isResizeOp))bgCache={src:bg0,ops:ops.slice(),bg}}   // after a resize op was applied directly
-function replay(){
+function replay(){for(const _ of replaySteps());}
+// The replay itself, as a generator so replayAsync() can run it a little at a time. It yields null after each
+// operation drawn, and {b,o} right before a scale operation o is applied to the background b (the asynchronous
+// driver resamples it in a worker and puts the result in scaleCache first; replay() just goes on and scaleBg()
+// computes it in the page).
+function* replaySteps(){
   crop=null;
   let p=0;while(p<ops.length&&isResizeOp(ops[p]))p++;
   let from=0,b=bg0;
@@ -395,11 +400,33 @@ function replay(){
     let ok=true;for(let i=0;i<c.ops.length;i++)if(c.ops[i]!==ops[i]){ok=false;break}
     if(ok){from=c.ops.length;b=c.bg}
   }
-  for(let i=from;i<p;i++)b=bgStep(b,ops[i]);
+  for(let i=from;i<p;i++){if(ops[i].t==='scale')yield {b,o:ops[i]};b=bgStep(b,ops[i])}
   if(p>0&&from<p)bgCache={src:bg0,ops:ops.slice(0,p),bg:b};
   bg=b;
   if(L.width!==b.width||L.height!==b.height)newLayer(b.width,b.height);else lc.clearRect(0,0,L.width,L.height);
-  for(let i=p;i<ops.length;i++){const o=ops[i];if(isResizeOp(o))applyResizeOp(o);else{if(o.d)wipeStencils(o.d);drawOp(lc,o)}}   // an op's d (erase, or a Murdoku X mark) lists the stencils it deleted; they go before it is drawn
+  for(let i=p;i<ops.length;i++){
+    const o=ops[i];
+    if(isResizeOp(o)){if(o.t==='scale')yield {b:bg,o};applyResizeOp(o)}
+    else{if(o.d)wipeStencils(o.d);drawOp(lc,o)}   // an op's d (erase, or a Murdoku X mark) lists the stencils it deleted; they go before it is drawn
+    yield null;
+  }
+}
+// The same replay without freezing the page: scale operations are resampled in a Web Worker and the drawing
+// operations run in slices of about 40 ms, with a pause after each so the page can repaint (the busy spinner
+// keeps turning). The caller must keep the history unchanged meanwhile (the #busy overlay blocks the input).
+const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};requestAnimationFrame(()=>setTimeout(f,0));setTimeout(f,100)});   // the timeout covers hidden tabs, where animation frames do not run
+async function replayAsync(){
+  let t0=performance.now();
+  for(let r=(await nextFrame(),replaySteps()),s=r.next();!s.done;s=r.next()){
+    const v=s.value;
+    if(v){
+      const {b,o}=v,k=o.s|0;
+      if(!(scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===k)){
+        try{scaleCache={src:b,w:o.w,h:o.h,s:k,c:await resampleAsync(b,o.w,o.h,k).promise}}catch(e){}   // on failure scaleBg() tries again in the page
+      }
+      t0=performance.now();
+    }else if(performance.now()-t0>40){await nextFrame();t0=performance.now()}
+  }
 }
 // A stencil removed by the eraser is listed (by its index in the history) in the "d" field of the erase operation
 // that touched it, so removing, undoing and redoing it are one history step. At that point of the history the
@@ -938,6 +965,7 @@ let spaceDown=false;
 function setCursor(){$('spotCv').style.cursor=tool==='pan'?'default':'crosshair';cv.style.cursor=panning?'grabbing':tmp?'ns-resize':(tool==='pan'||spaceDown)?'grab':'crosshair'}
 addEventListener('keydown',e=>{
   if(e.target.closest&&e.target.closest('dialog'))return;   // let dialogs handle their own keys
+  if(!$('busy').hidden)return;   // a background job is running: nothing may change the history
   if((e.ctrlKey||e.metaKey)&&!(e.target.tagName==='INPUT'&&e.target.type==='text')){   // in a text box Ctrl+Z edits the text
     const k=e.key.toLowerCase();
     if(k==='z'&&!e.shiftKey){e.preventDefault();$('undo').click();return}
@@ -987,17 +1015,24 @@ function persist(withBg){
     localStorage.setItem('markup.ops',JSON.stringify(ops));
   }catch(err){msg(t('msg.storageFull'))}
 }
-function restore(){
+// Startup: the saved work is restored behind the busy overlay (no Cancel: the saved work must not be half-loaded and
+// then overwritten), so a large image or a long history shows a spinner instead of an empty canvas that ignores the
+// input. The overlay appears at once but only becomes visible after a short delay (class 'late'), so a quick restore
+// does not flash it.
+async function restore(){
+  let data=null;
+  try{data=localStorage.getItem('markup.bg')}catch(e){}
+  if(!data)return;
+  showBusy(t('busy.restoring'),null,true);
   try{
-    const data=localStorage.getItem('markup.bg');if(!data)return;
     const img=new Image();
-    img.onload=()=>{
-      setBackground(img);
-      try{ops=JSON.parse(localStorage.getItem('markup.ops')||'[]')}catch(e){ops=[]}
-      replay();ui();fit();
-    };
-    img.src=data;
+    await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=data});
+    if(img.decode)await img.decode().catch(()=>{});   // decode off the main thread before it is drawn
+    setBackground(img);
+    try{ops=JSON.parse(localStorage.getItem('markup.ops')||'[]')}catch(e){ops=[]}
+    await replayAsync();
   }catch(e){}
+  hideBusy();ui();fit();
 }
 
 /* ---------- export / import ---------- */
@@ -1513,10 +1548,15 @@ function applyScaleDialog(){
 }
 // Busy overlay: a spinner and a Cancel button, covering the whole page so nothing can change the history meanwhile.
 let busyCancel=null;
-function showBusy(text,cancel){$('busyText').textContent=text;busyCancel=cancel;$('busy').hidden=false;$('busyCancel').focus({preventScroll:true})}
+// Without a cancel function the job cannot be stopped: no Cancel button, Escape does nothing. late = become visible
+// only after a short delay (CSS), for jobs that are usually quick.
+function showBusy(text,cancel,late){
+  $('busyText').textContent=text;busyCancel=cancel;$('busyCancel').hidden=!cancel;$('busy').classList.toggle('late',!!late);$('busy').hidden=false;
+  (cancel?$('busyCancel'):$('busy')).focus({preventScroll:true});
+}
 function hideBusy(){busyCancel=null;$('busy').hidden=true}
-$('busyCancel').onclick=()=>{const c=busyCancel;hideBusy();scaleJob=null;if(c)c()};
-$('busy').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();$('busyCancel').click()}});
+$('busyCancel').onclick=()=>{const c=busyCancel;if(!c)return;hideBusy();scaleJob=null;c()};
+$('busy').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(busyCancel)$('busyCancel').click()}});
 $('scW').addEventListener('input',()=>{
   $('scaleErr').hidden=true;
   const w=parseInt($('scW').value,10);
