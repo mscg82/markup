@@ -21,6 +21,9 @@ as the current application version incremented by one. In the new branch, change
 `APP_VERSION` in `js/markup.js`, incrementing both together.
 Push the branch to `origin` soon after the version has been updated.
 
+When the owner announces that a new development cycle has finished, create a pull request to merge the current version
+branch into `origin/main` and switch back to branch `main`.
+
 ### Rollback points (git)
 
 - "Create a rollback point" = create a git tag `rollback/<short-name>` (or a branch, if the owner asks for one) on the
