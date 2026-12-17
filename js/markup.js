@@ -417,7 +417,7 @@ function* replaySteps(){
 // Without onSlow the caller has already shown the overlay and the replay starts after a frame (so it is painted).
 // With onSlow (undo, redo) the replay starts at once and onSlow() is called only if it cannot end within the first
 // UNDO_SLICE ms: a quick replay finishes without any pause and without the overlay.
-const UNDO_SLICE=80;
+const UNDO_SLICE=150;
 const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};requestAnimationFrame(()=>setTimeout(f,0));setTimeout(f,100)});   // the timeout covers hidden tabs, where animation frames do not run
 const scaleCached=(b,o)=>!!scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===(o.s|0);
 async function prepScale(b,o){   // resample in the worker into scaleCache, so scaleBg() finds it; on failure scaleBg() tries again in the page
