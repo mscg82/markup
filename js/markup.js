@@ -1102,20 +1102,22 @@ function validStatus(st){
 }
 // Replace the current work with a status object (from a file or a snapshot). The caller has validated it
 // and asked for confirmation. It replaces the background, so the snapshots are dropped.
-function restoreStatus(st,okMsg){
+// The replay runs in the background behind the busy overlay (no Cancel, like the startup restore).
+async function restoreStatus(st,okMsg){
+  showBusy(t('busy.importing'),null,true);
   const img=new Image();
-  img.onload=()=>{
-    const k=Math.min(1,MAXDIM/Math.max(img.width,img.height));let W=Math.round(img.width*k),H=Math.round(img.height*k);
-    for(const o of st.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
-    if(W>MAXDIM||H>MAXDIM){msg(t('msg.badStatus'));return}   // the frames would make the image too large
-    setBackground(img);cur=null;ops=JSON.parse(JSON.stringify(st.operations));redoStack=[];discardPending();resetNames();resetSnapshots();replay();   // the background changes, so the snapshots go
-    const p=st.preferences||{};
-    applyColors(p.colors,p.color);
-    applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
-    syncWidth();syncColor();savePrefs();persist(true);ui();fit();msg(okMsg);
-  };
-  img.onerror=()=>msg(t('msg.badBackground'));
-  img.src=st.background;
+  try{await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=st.background})}
+  catch(e){hideBusy();msg(t('msg.badBackground'));return}
+  if(img.decode)await img.decode().catch(()=>{});   // decode off the main thread before it is drawn
+  const k=Math.min(1,MAXDIM/Math.max(img.width,img.height));let W=Math.round(img.width*k),H=Math.round(img.height*k);
+  for(const o of st.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
+  if(W>MAXDIM||H>MAXDIM){hideBusy();msg(t('msg.badStatus'));return}   // the frames would make the image too large
+  setBackground(img);cur=null;ops=JSON.parse(JSON.stringify(st.operations));redoStack=[];discardPending();resetNames();resetSnapshots();   // the background changes, so the snapshots go
+  try{await replayAsync()}finally{hideBusy()}
+  const p=st.preferences||{};
+  applyColors(p.colors,p.color);
+  applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
+  syncWidth();syncColor();savePrefs();persist(true);ui();fit();msg(okMsg);
 }
 function importStatus(file){
   const fr=new FileReader();
@@ -1195,7 +1197,9 @@ async function restoreSnapshot(id){
     let W=bg0.width,H=bg0.height;
     for(const o of d.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
     if(W>MAXDIM||H>MAXDIM)throw new Error('too large');
-    cur=null;ops=d.operations;redoStack=[];discardPending();resetNames();replay();   // same background, new history
+    cur=null;ops=d.operations;redoStack=[];discardPending();resetNames();   // same background, new history
+    showBusy(t('busy.snapshot'),null,true);
+    try{await replayAsync()}finally{hideBusy()}   // in the background behind the busy overlay (no Cancel)
     const p=d.preferences||{};
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth

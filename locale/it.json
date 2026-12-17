@@ -126,6 +126,8 @@
   "busy.scaling": "Ridimensionamento dello sfondo…",
   "busy.failed": "Impossibile ridimensionare lo sfondo.",
   "busy.restoring": "Caricamento del lavoro salvato…",
+  "busy.importing": "Importazione dello stato…",
+  "busy.snapshot": "Ripristino dello snapshot…",
   "msg.scaled": "Sfondo ridimensionato a {w} × {h} px.",
   "menu.settings": "Impostazioni",
   "menu.reload": "Ricarica applicazione",

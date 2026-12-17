@@ -126,6 +126,8 @@
   "busy.scaling": "Resizing the background…",
   "busy.failed": "Could not resize the background.",
   "busy.restoring": "Loading the saved work…",
+  "busy.importing": "Importing the status…",
+  "busy.snapshot": "Restoring the snapshot…",
   "msg.scaled": "Background resized to {w} × {h} px.",
   "menu.settings": "Settings",
   "menu.reload": "Reload application",
