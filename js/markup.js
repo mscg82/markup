@@ -415,8 +415,9 @@ function* replaySteps(){
 // operations run in slices of about 40 ms, with a pause after each so the page can repaint (the busy spinner
 // keeps turning). The caller must keep the history unchanged meanwhile (the #busy overlay blocks the input).
 // Without onSlow the caller has already shown the overlay and the replay starts after a frame (so it is painted).
-// With onSlow (undo, redo) the replay starts at once and onSlow() is called only if it cannot end in the first
-// slice: a quick replay finishes without any pause and without the overlay.
+// With onSlow (undo, redo) the replay starts at once and onSlow() is called only if it cannot end within the first
+// UNDO_SLICE ms: a quick replay finishes without any pause and without the overlay.
+const UNDO_SLICE=80;
 const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};requestAnimationFrame(()=>setTimeout(f,0));setTimeout(f,100)});   // the timeout covers hidden tabs, where animation frames do not run
 const scaleCached=(b,o)=>!!scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===(o.s|0);
 async function prepScale(b,o){   // resample in the worker into scaleCache, so scaleBg() finds it; on failure scaleBg() tries again in the page
@@ -428,11 +429,11 @@ async function replayAsync(onSlow){
   let slow=!onSlow;
   const goSlow=()=>{if(!slow){slow=true;onSlow()}};
   if(slow)await nextFrame();
-  let t0=performance.now();
+  let t0=performance.now(),limit=slow?40:UNDO_SLICE;   // the first slice of an undo/redo is longer, then 40 ms
   for(let r=replaySteps(),s=r.next();!s.done;s=r.next()){
     const v=s.value;
-    if(v){if(!scaleCached(v.b,v.o)){goSlow();await prepScale(v.b,v.o)}t0=performance.now()}
-    else if(performance.now()-t0>40){goSlow();await nextFrame();t0=performance.now()}
+    if(v){if(!scaleCached(v.b,v.o)){goSlow();await prepScale(v.b,v.o)}t0=performance.now();limit=40}
+    else if(performance.now()-t0>limit){goSlow();await nextFrame();t0=performance.now();limit=40}
   }
 }
 // Undo and redo: replayAsync() with the overlay ('busy.replaying', no Cancel, late) only when the replay is slow.

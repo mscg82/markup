@@ -238,8 +238,9 @@ of drawing so the spinner keeps turning. Keep any change to the replay inside `r
 A single fill or op longer than a slice still blocks for its own duration. `restoreStatus()` (Import status, `busy.importing`)
 and `restoreSnapshot()` (`busy.snapshot`) are async too and use the same overlay (no Cancel, `late`) and `replayAsync()`.
 Undo, Redo, undo-all and redo-all (async) call `replayBusy()`: `replayAsync(onSlow)` starts at once and calls `onSlow`
-(which shows `#busy` with `busy.replaying`) only when it has to pause, so a quick undo runs to the end in the same task
-without the overlay. Redo of a scale op whose result is not in `scaleCache` resamples it with `prepScale()` (worker)
+(which shows `#busy` with `busy.replaying`) only when it has to pause, i.e. when the replay is not over after the first
+`UNDO_SLICE` (80 ms, owner's choice); a quick undo runs to the end in the same task without the overlay. Later slices are
+40 ms. Redo of a scale op whose result is not in `scaleCache` resamples it with `prepScale()` (worker)
 behind the overlay. Other `replay()` calls (cancelled strokes, tap gestures, Clear) stay synchronous.
 
 ## Ideas not yet done
