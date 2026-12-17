@@ -126,6 +126,7 @@
   "busy.scaling": "Ridimensionamento dello sfondo…",
   "busy.failed": "Impossibile ridimensionare lo sfondo.",
   "busy.restoring": "Caricamento del lavoro salvato…",
+  "busy.opening": "Apertura dell'immagine…",
   "busy.importing": "Importazione dello stato…",
   "busy.snapshot": "Ripristino dello snapshot…",
   "busy.replaying": "Aggiornamento del disegno…",

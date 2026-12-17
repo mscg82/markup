@@ -229,7 +229,16 @@ that ask are therefore async (`clearWork`, `openImageFile`, `createEmptyImage`, 
 can change the history during a background job; the window keydown handler and the paste listener ignore input while it
 is shown. Without `cancel` the Cancel button is hidden and Escape does nothing. With `late` (class `late`) the overlay
 blocks input at once but fades in only after 0.3 s, so quick jobs do not flash it. Used by Resize background, the
-startup restore, Import status, snapshot restore, and slow undo/redo.
+startup restore, Open image and paste, Import status, snapshot restore, and slow undo/redo.
+
+### Opening an image
+
+`openImageFile(f,pasted)` (Open image and paste) asks first, then shows `#busy` (`busy.opening`, no Cancel, `late`),
+loads and `decode()`s the image off the main thread, and only then replaces the work (`setBackground`, history, names,
+snapshots). `persistBg()` saves like `persist(true)` but encodes the `markup.bg` JPEG with `toBlob` (off the main thread)
+instead of `toDataURL`, falling back to `toDataURL`; Import status uses it too. Still on the main thread: the downscale to
+`MAXDIM` in `setBackground()` (`drawImage`, about 160 ms for a 48 MP photo in headless Chromium). `createImageBitmap`
+with resize options was not used because its EXIF orientation handling differs from `<img>` in older Chrome.
 
 ### Background replay (startup restore, Import status, snapshot restore, undo and redo)
 

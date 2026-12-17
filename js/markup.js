@@ -1020,20 +1020,41 @@ addEventListener('paste',e=>{
     }
   }
 });
+// The new image is loaded behind the busy overlay (no Cancel, 'late' so a small image does not flash it): it is decoded
+// off the main thread before it is drawn, and its JPEG for markup.bg is encoded with toBlob (persistBg), so a large
+// photo does not freeze the page. The current work is only replaced once the image has loaded.
 async function openImageFile(f,pasted){
   if((ops.length||pending)&&!await askConfirm(t(pasted?'confirm.pasteImage':'confirm.openImage')))return;
+  showBusy(t('busy.opening'),null,true);
   const url=URL.createObjectURL(f),img=new Image();
-  img.onload=()=>{setBackground(img);URL.revokeObjectURL(url);ops=[];redoStack=[];discardPending();resetNames();resetSnapshots();persist(true);ui();fit()};
-  img.onerror=()=>msg(t('msg.badImage'));
-  img.src=url;
+  try{
+    await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=url});
+    if(img.decode)await img.decode().catch(()=>{});   // decode off the main thread before it is drawn
+  }catch(e){URL.revokeObjectURL(url);hideBusy();msg(t('msg.badImage'));return}
+  try{
+    setBackground(img);URL.revokeObjectURL(url);ops=[];redoStack=[];discardPending();resetNames();resetSnapshots();
+    await persistBg();
+  }finally{hideBusy()}
+  ui();fit();
 }
 
 /* ---------- local storage ---------- */
-function persist(withBg){
+// data = the background's data URL when the caller already encoded it (persistBg).
+function persist(withBg,data){
   try{
-    if(withBg)localStorage.setItem('markup.bg',bg0.toDataURL('image/jpeg',.88));
+    if(withBg)localStorage.setItem('markup.bg',data||bg0.toDataURL('image/jpeg',.88));
     localStorage.setItem('markup.ops',JSON.stringify(ops));
   }catch(err){msg(t('msg.storageFull'))}
+}
+// Saves the background and the ops like persist(true), but encodes the JPEG with toBlob, which runs off the main thread
+// (toDataURL blocks it for a large image). Falls back to toDataURL when toBlob is missing or fails.
+async function persistBg(){
+  const c=bg0;let data=null;
+  if(c.toBlob)try{
+    const b=await new Promise(res=>c.toBlob(res,'image/jpeg',.88));
+    if(b)data=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(b)});
+  }catch(e){data=null}
+  if(c===bg0)persist(true,data);   // the background did not change meanwhile (the busy overlay blocks the input)
 }
 // Startup: the saved work is restored behind the busy overlay (no Cancel: the saved work must not be half-loaded and
 // then overwritten), so a large image or a long history shows a spinner instead of an empty canvas that ignores the
@@ -1133,11 +1154,14 @@ async function restoreStatus(st,okMsg){
   for(const o of st.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
   if(W>MAXDIM||H>MAXDIM){hideBusy();msg(t('msg.badStatus'));return}   // the frames would make the image too large
   setBackground(img);cur=null;ops=JSON.parse(JSON.stringify(st.operations));redoStack=[];discardPending();resetNames();resetSnapshots();   // the background changes, so the snapshots go
-  try{await replayAsync()}finally{hideBusy()}
-  const p=st.preferences||{};
-  applyColors(p.colors,p.color);
-  applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
-  syncWidth();syncColor();savePrefs();persist(true);ui();fit();msg(okMsg);
+  try{
+    await replayAsync();
+    const p=st.preferences||{};
+    applyColors(p.colors,p.color);
+    applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
+    syncWidth();syncColor();savePrefs();await persistBg();   // the JPEG is encoded off the main thread, still behind the overlay
+  }finally{hideBusy()}
+  ui();fit();msg(okMsg);
 }
 function importStatus(file){
   const fr=new FileReader();
