@@ -70,7 +70,7 @@ function keepOnScreen(el){
   if(r.left+shift<m)shift=m-r.left;         // never past the left edge either
   el.style.left=shift+'px';
 }
-const APP_VERSION='v36';   // keep in step with CACHE in sw.js
+const APP_VERSION='v37';   // keep in step with CACHE in sw.js
 $('ver').textContent=t('app.version',{version:APP_VERSION});
 
 /* ---------- settings (persisted in localStorage) ---------- */
@@ -369,7 +369,7 @@ function unsharp(d,w,h,amt){
 }
 let scaleCache=null;   // replay() runs on every undo: remember the last resampled background instead of recomputing it
 function scaleBg(b,o){   // "scale" operation: the background is resampled to o.w x o.h
-  if(!(scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===(o.s|0)))scaleCache={src:b,w:o.w,h:o.h,s:o.s|0,c:resampleCanvas(b,o.w,o.h,o.s|0)};
+  if(!scaleCached(b,o))scaleCache={src:b,w:o.w,h:o.h,s:o.s|0,c:resampleCanvas(b,o.w,o.h,o.s|0)};
   return scaleCache.c;
 }
 const isResizeOp=o=>o.t==='frame'||o.t==='scale'||o.t==='crop';
@@ -386,7 +386,12 @@ function applyResizeOp(o){   // applies one resize operation to the current back
 // starts from this canvas instead of redoing the resizes. It is valid while bg0 and the cached operations are the same.
 let bgCache=null;   // {src:bg0, ops:[...], bg:canvas}
 function syncBgCache(){if(ops.every(isResizeOp))bgCache={src:bg0,ops:ops.slice(),bg}}   // after a resize op was applied directly
-function replay(){
+function replay(){for(const _ of replaySteps());}
+// The replay itself, as a generator so replayAsync() can run it a little at a time. It yields null after each
+// operation drawn, and {b,o} right before a scale operation o is applied to the background b (the asynchronous
+// driver resamples it in a worker and puts the result in scaleCache first; replay() just goes on and scaleBg()
+// computes it in the page).
+function* replaySteps(){
   crop=null;
   let p=0;while(p<ops.length&&isResizeOp(ops[p]))p++;
   let from=0,b=bg0;
@@ -395,11 +400,47 @@ function replay(){
     let ok=true;for(let i=0;i<c.ops.length;i++)if(c.ops[i]!==ops[i]){ok=false;break}
     if(ok){from=c.ops.length;b=c.bg}
   }
-  for(let i=from;i<p;i++)b=bgStep(b,ops[i]);
+  for(let i=from;i<p;i++){if(ops[i].t==='scale')yield {b,o:ops[i]};b=bgStep(b,ops[i])}
   if(p>0&&from<p)bgCache={src:bg0,ops:ops.slice(0,p),bg:b};
   bg=b;
   if(L.width!==b.width||L.height!==b.height)newLayer(b.width,b.height);else lc.clearRect(0,0,L.width,L.height);
-  for(let i=p;i<ops.length;i++){const o=ops[i];if(isResizeOp(o))applyResizeOp(o);else{if(o.d)wipeStencils(o.d);drawOp(lc,o)}}   // an op's d (erase, or a Murdoku X mark) lists the stencils it deleted; they go before it is drawn
+  for(let i=p;i<ops.length;i++){
+    const o=ops[i];
+    if(isResizeOp(o)){if(o.t==='scale')yield {b:bg,o};applyResizeOp(o)}
+    else{if(o.d)wipeStencils(o.d);drawOp(lc,o)}   // an op's d (erase, or a Murdoku X mark) lists the stencils it deleted; they go before it is drawn
+    yield null;
+  }
+}
+// The same replay without freezing the page: scale operations are resampled in a Web Worker and the drawing
+// operations run in slices of about 40 ms, with a pause after each so the page can repaint (the busy spinner
+// keeps turning). The caller must keep the history unchanged meanwhile (the #busy overlay blocks the input).
+// Without onSlow the caller has already shown the overlay and the replay starts after a frame (so it is painted).
+// With onSlow (undo, redo) the replay starts at once and onSlow() is called only if it cannot end within the first
+// UNDO_SLICE ms: a quick replay finishes without any pause and without the overlay.
+const UNDO_SLICE=150;
+const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};requestAnimationFrame(()=>setTimeout(f,0));setTimeout(f,100)});   // the timeout covers hidden tabs, where animation frames do not run
+const scaleCached=(b,o)=>!!scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===(o.s|0);
+async function prepScale(b,o){   // resample in the worker into scaleCache, so scaleBg() finds it; on failure scaleBg() tries again in the page
+  if(scaleCached(b,o))return;
+  const k=o.s|0;
+  try{scaleCache={src:b,w:o.w,h:o.h,s:k,c:await resampleAsync(b,o.w,o.h,k).promise}}catch(e){}
+}
+async function replayAsync(onSlow){
+  let slow=!onSlow;
+  const goSlow=()=>{if(!slow){slow=true;onSlow()}};
+  if(slow)await nextFrame();
+  let t0=performance.now(),limit=slow?40:UNDO_SLICE;   // the first slice of an undo/redo is longer, then 40 ms
+  for(let r=replaySteps(),s=r.next();!s.done;s=r.next()){
+    const v=s.value;
+    if(v){if(!scaleCached(v.b,v.o)){goSlow();await prepScale(v.b,v.o)}t0=performance.now();limit=40}
+    else if(performance.now()-t0>limit){goSlow();await nextFrame();t0=performance.now();limit=40}
+  }
+}
+// Undo and redo: replayAsync() with the overlay ('busy.replaying', no Cancel, late) only when the replay is slow.
+async function replayBusy(){
+  let shown=false;
+  try{await replayAsync(()=>{shown=true;showBusy(t('busy.replaying'),null,true)})}
+  finally{if(shown)hideBusy()}
 }
 // A stencil removed by the eraser is listed (by its index in the history) in the "d" field of the erase operation
 // that touched it, so removing, undoing and redoing it are one history step. At that point of the history the
@@ -913,11 +954,17 @@ async function clearWork(all){
   b.addEventListener('contextmenu',e=>e.preventDefault());
   b.addEventListener('click',e=>{if(e.detail===0&&!b.disabled)clearWork(false)}); // keyboard
 })();
-$('undo').onclick=()=>{commitPending();if(!ops.length)return;const o=ops.pop();redoStack.push(o);replay();persist();ui();if(isResizeOp(o))fit();else render()};
-$('redo').onclick=()=>{commitPending();if(!redoStack.length)return;const o=redoStack.pop();ops.push(o);if(isResizeOp(o)){applyResizeOp(o);syncBgCache();persist();ui();fit()}else{if(o.d)replay();else drawOp(lc,o);persist();ui();render()}};
+$('undo').onclick=async()=>{commitPending();if(!ops.length)return;const o=ops.pop();redoStack.push(o);await replayBusy();persist();ui();if(isResizeOp(o))fit();else render()};
+$('redo').onclick=async()=>{
+  commitPending();if(!redoStack.length)return;const o=redoStack.pop();ops.push(o);
+  if(isResizeOp(o)){
+    if(o.t==='scale'&&!scaleCached(bg,o)){showBusy(t('busy.replaying'),null,true);try{await prepScale(bg,o)}finally{hideBusy()}}   // resampled in the worker
+    applyResizeOp(o);syncBgCache();persist();ui();fit();
+  }else{if(o.d)await replayBusy();else drawOp(lc,o);persist();ui();render()}
+};
 // Long press: jump to the very first (Undo) or the very last (Redo) step of the history.
-function undoAll(){commitPending();if(!ops.length)return;redoStack.push(...ops.reverse());ops=[];replay();persist();ui();fit()}   // reversed, so Redo gives the steps back in order
-function redoAll(){commitPending();if(!redoStack.length)return;ops.push(...redoStack.reverse());redoStack=[];replay();persist();ui();fit()}
+async function undoAll(){commitPending();if(!ops.length)return;redoStack.push(...ops.reverse());ops=[];await replayBusy();persist();ui();fit()}   // reversed, so Redo gives the steps back in order
+async function redoAll(){commitPending();if(!redoStack.length)return;ops.push(...redoStack.reverse());redoStack=[];await replayBusy();persist();ui();fit()}
 function longPress(b,action,ms=600){
   let timer=null,fired=false;
   const stop=()=>{b.classList.remove('holding');clearTimeout(timer);timer=null};
@@ -938,6 +985,7 @@ let spaceDown=false;
 function setCursor(){$('spotCv').style.cursor=tool==='pan'?'default':'crosshair';cv.style.cursor=panning?'grabbing':tmp?'ns-resize':(tool==='pan'||spaceDown)?'grab':'crosshair'}
 addEventListener('keydown',e=>{
   if(e.target.closest&&e.target.closest('dialog'))return;   // let dialogs handle their own keys
+  if(!$('busy').hidden)return;   // a background job is running: nothing may change the history
   if((e.ctrlKey||e.metaKey)&&!(e.target.tagName==='INPUT'&&e.target.type==='text')){   // in a text box Ctrl+Z edits the text
     const k=e.key.toLowerCase();
     if(k==='z'&&!e.shiftKey){e.preventDefault();$('undo').click();return}
@@ -987,17 +1035,24 @@ function persist(withBg){
     localStorage.setItem('markup.ops',JSON.stringify(ops));
   }catch(err){msg(t('msg.storageFull'))}
 }
-function restore(){
+// Startup: the saved work is restored behind the busy overlay (no Cancel: the saved work must not be half-loaded and
+// then overwritten), so a large image or a long history shows a spinner instead of an empty canvas that ignores the
+// input. The overlay appears at once but only becomes visible after a short delay (class 'late'), so a quick restore
+// does not flash it.
+async function restore(){
+  let data=null;
+  try{data=localStorage.getItem('markup.bg')}catch(e){}
+  if(!data)return;
+  showBusy(t('busy.restoring'),null,true);
   try{
-    const data=localStorage.getItem('markup.bg');if(!data)return;
     const img=new Image();
-    img.onload=()=>{
-      setBackground(img);
-      try{ops=JSON.parse(localStorage.getItem('markup.ops')||'[]')}catch(e){ops=[]}
-      replay();ui();fit();
-    };
-    img.src=data;
+    await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=data});
+    if(img.decode)await img.decode().catch(()=>{});   // decode off the main thread before it is drawn
+    setBackground(img);
+    try{ops=JSON.parse(localStorage.getItem('markup.ops')||'[]')}catch(e){ops=[]}
+    await replayAsync();
   }catch(e){}
+  hideBusy();ui();fit();
 }
 
 /* ---------- export / import ---------- */
@@ -1067,20 +1122,22 @@ function validStatus(st){
 }
 // Replace the current work with a status object (from a file or a snapshot). The caller has validated it
 // and asked for confirmation. It replaces the background, so the snapshots are dropped.
-function restoreStatus(st,okMsg){
+// The replay runs in the background behind the busy overlay (no Cancel, like the startup restore).
+async function restoreStatus(st,okMsg){
+  showBusy(t('busy.importing'),null,true);
   const img=new Image();
-  img.onload=()=>{
-    const k=Math.min(1,MAXDIM/Math.max(img.width,img.height));let W=Math.round(img.width*k),H=Math.round(img.height*k);
-    for(const o of st.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
-    if(W>MAXDIM||H>MAXDIM){msg(t('msg.badStatus'));return}   // the frames would make the image too large
-    setBackground(img);cur=null;ops=JSON.parse(JSON.stringify(st.operations));redoStack=[];discardPending();resetNames();resetSnapshots();replay();   // the background changes, so the snapshots go
-    const p=st.preferences||{};
-    applyColors(p.colors,p.color);
-    applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
-    syncWidth();syncColor();savePrefs();persist(true);ui();fit();msg(okMsg);
-  };
-  img.onerror=()=>msg(t('msg.badBackground'));
-  img.src=st.background;
+  try{await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=st.background})}
+  catch(e){hideBusy();msg(t('msg.badBackground'));return}
+  if(img.decode)await img.decode().catch(()=>{});   // decode off the main thread before it is drawn
+  const k=Math.min(1,MAXDIM/Math.max(img.width,img.height));let W=Math.round(img.width*k),H=Math.round(img.height*k);
+  for(const o of st.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
+  if(W>MAXDIM||H>MAXDIM){hideBusy();msg(t('msg.badStatus'));return}   // the frames would make the image too large
+  setBackground(img);cur=null;ops=JSON.parse(JSON.stringify(st.operations));redoStack=[];discardPending();resetNames();resetSnapshots();   // the background changes, so the snapshots go
+  try{await replayAsync()}finally{hideBusy()}
+  const p=st.preferences||{};
+  applyColors(p.colors,p.color);
+  applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
+  syncWidth();syncColor();savePrefs();persist(true);ui();fit();msg(okMsg);
 }
 function importStatus(file){
   const fr=new FileReader();
@@ -1160,7 +1217,9 @@ async function restoreSnapshot(id){
     let W=bg0.width,H=bg0.height;
     for(const o of d.operations){if(o.t==='frame'){W+=o.left+o.right;H+=o.top+o.bottom}else if(o.t==='scale'||o.t==='crop'){W=o.w;H=o.h}}
     if(W>MAXDIM||H>MAXDIM)throw new Error('too large');
-    cur=null;ops=d.operations;redoStack=[];discardPending();resetNames();replay();   // same background, new history
+    cur=null;ops=d.operations;redoStack=[];discardPending();resetNames();   // same background, new history
+    showBusy(t('busy.snapshot'),null,true);
+    try{await replayAsync()}finally{hideBusy()}   // in the background behind the busy overlay (no Cancel)
     const p=d.preferences||{};
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
@@ -1513,10 +1572,15 @@ function applyScaleDialog(){
 }
 // Busy overlay: a spinner and a Cancel button, covering the whole page so nothing can change the history meanwhile.
 let busyCancel=null;
-function showBusy(text,cancel){$('busyText').textContent=text;busyCancel=cancel;$('busy').hidden=false;$('busyCancel').focus({preventScroll:true})}
+// Without a cancel function the job cannot be stopped: no Cancel button, Escape does nothing. late = become visible
+// only after a short delay (CSS), for jobs that are usually quick.
+function showBusy(text,cancel,late){
+  $('busyText').textContent=text;busyCancel=cancel;$('busyCancel').hidden=!cancel;$('busy').classList.toggle('late',!!late);$('busy').hidden=false;
+  (cancel?$('busyCancel'):$('busy')).focus({preventScroll:true});
+}
 function hideBusy(){busyCancel=null;$('busy').hidden=true}
-$('busyCancel').onclick=()=>{const c=busyCancel;hideBusy();scaleJob=null;if(c)c()};
-$('busy').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();$('busyCancel').click()}});
+$('busyCancel').onclick=()=>{const c=busyCancel;if(!c)return;hideBusy();scaleJob=null;c()};
+$('busy').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();if(busyCancel)$('busyCancel').click()}});
 $('scW').addEventListener('input',()=>{
   $('scaleErr').hidden=true;
   const w=parseInt($('scW').value,10);
