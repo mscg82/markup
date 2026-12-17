@@ -140,8 +140,7 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   `resampleAsync()` can build a Web Worker from their `toString()`. `applyScaleDialog()` shows the `#busy` overlay
   (spinner + Cancel), runs the worker, stores the result in `scaleCache` and then applies the op, which finds it cached.
   Without Worker support it falls back to the synchronous `resampleCanvas()`. Replaying a history that contains a scale
-  op (undo past it) is still synchronous; the startup restore, Import status and snapshot restore use the worker
-  (see Startup restore).
+  op uses the worker too (startup restore, Import status, snapshot restore, undo and redo: see Background replay).
 - Spotlight: the crop selector (`crop` object, `startSelect(kind)` with `cropKind` 'crop'|'spot') also creates the
   spotlight; the floating box is `#spot` (`spotBox`/`spotCv`, state `spot`), created by `createSpot()`, a live view (not
   a picture): `drawSpot()` redraws it from `bg`/`L` (scheduled by `render()`), and `spotRect()` shifts its region
@@ -227,9 +226,9 @@ that ask are therefore async (`clearWork`, `openImageFile`, `createEmptyImage`, 
 can change the history during a background job; the window keydown handler and the paste listener ignore input while it
 is shown. Without `cancel` the Cancel button is hidden and Escape does nothing. With `late` (class `late`) the overlay
 blocks input at once but fades in only after 0.3 s, so quick jobs do not flash it. Used by Resize background, the
-startup restore, Import status and snapshot restore.
+startup restore, Import status, snapshot restore, and slow undo/redo.
 
-### Startup restore, Import status, snapshot restore
+### Background replay (startup restore, Import status, snapshot restore, undo and redo)
 
 `restore()` (async, called at the end of startup) shows `#busy` (`busy.restoring`, no Cancel, `late`), loads and decodes
 `markup.bg`, then runs `replayAsync()`. `replay()` is a thin loop over the generator `replaySteps()`, which yields `null`
@@ -238,8 +237,11 @@ in the worker (`resampleAsync()`, result into `scaleCache`, so `scaleBg()` finds
 of drawing so the spinner keeps turning. Keep any change to the replay inside `replaySteps()` so both paths stay equal.
 A single fill or op longer than a slice still blocks for its own duration. `restoreStatus()` (Import status, `busy.importing`)
 and `restoreSnapshot()` (`busy.snapshot`) are async too and use the same overlay (no Cancel, `late`) and `replayAsync()`.
+Undo, Redo, undo-all and redo-all (async) call `replayBusy()`: `replayAsync(onSlow)` starts at once and calls `onSlow`
+(which shows `#busy` with `busy.replaying`) only when it has to pause, so a quick undo runs to the end in the same task
+without the overlay. Redo of a scale op whose result is not in `scaleCache` resamples it with `prepScale()` (worker)
+behind the overlay. Other `replay()` calls (cancelled strokes, tap gestures, Clear) stay synchronous.
 
 ## Ideas not yet done
 
-Fill option for shapes, remembering the selected tool, a text tool, an offline-update notification, moving the replay of
-resize ops to the worker for undo as well (startup restore, import and snapshots already do it).
+Fill option for shapes, remembering the selected tool, a text tool, an offline-update notification.

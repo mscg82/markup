@@ -128,6 +128,7 @@
   "busy.restoring": "Caricamento del lavoro salvato…",
   "busy.importing": "Importazione dello stato…",
   "busy.snapshot": "Ripristino dello snapshot…",
+  "busy.replaying": "Aggiornamento del disegno…",
   "msg.scaled": "Sfondo ridimensionato a {w} × {h} px.",
   "menu.settings": "Impostazioni",
   "menu.reload": "Ricarica applicazione",

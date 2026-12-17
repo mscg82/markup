@@ -369,7 +369,7 @@ function unsharp(d,w,h,amt){
 }
 let scaleCache=null;   // replay() runs on every undo: remember the last resampled background instead of recomputing it
 function scaleBg(b,o){   // "scale" operation: the background is resampled to o.w x o.h
-  if(!(scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===(o.s|0)))scaleCache={src:b,w:o.w,h:o.h,s:o.s|0,c:resampleCanvas(b,o.w,o.h,o.s|0)};
+  if(!scaleCached(b,o))scaleCache={src:b,w:o.w,h:o.h,s:o.s|0,c:resampleCanvas(b,o.w,o.h,o.s|0)};
   return scaleCache.c;
 }
 const isResizeOp=o=>o.t==='frame'||o.t==='scale'||o.t==='crop';
@@ -414,19 +414,32 @@ function* replaySteps(){
 // The same replay without freezing the page: scale operations are resampled in a Web Worker and the drawing
 // operations run in slices of about 40 ms, with a pause after each so the page can repaint (the busy spinner
 // keeps turning). The caller must keep the history unchanged meanwhile (the #busy overlay blocks the input).
+// Without onSlow the caller has already shown the overlay and the replay starts after a frame (so it is painted).
+// With onSlow (undo, redo) the replay starts at once and onSlow() is called only if it cannot end in the first
+// slice: a quick replay finishes without any pause and without the overlay.
 const nextFrame=()=>new Promise(r=>{let d=false;const f=()=>{if(!d){d=true;r()}};requestAnimationFrame(()=>setTimeout(f,0));setTimeout(f,100)});   // the timeout covers hidden tabs, where animation frames do not run
-async function replayAsync(){
+const scaleCached=(b,o)=>!!scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===(o.s|0);
+async function prepScale(b,o){   // resample in the worker into scaleCache, so scaleBg() finds it; on failure scaleBg() tries again in the page
+  if(scaleCached(b,o))return;
+  const k=o.s|0;
+  try{scaleCache={src:b,w:o.w,h:o.h,s:k,c:await resampleAsync(b,o.w,o.h,k).promise}}catch(e){}
+}
+async function replayAsync(onSlow){
+  let slow=!onSlow;
+  const goSlow=()=>{if(!slow){slow=true;onSlow()}};
+  if(slow)await nextFrame();
   let t0=performance.now();
-  for(let r=(await nextFrame(),replaySteps()),s=r.next();!s.done;s=r.next()){
+  for(let r=replaySteps(),s=r.next();!s.done;s=r.next()){
     const v=s.value;
-    if(v){
-      const {b,o}=v,k=o.s|0;
-      if(!(scaleCache&&scaleCache.src===b&&scaleCache.w===o.w&&scaleCache.h===o.h&&scaleCache.s===k)){
-        try{scaleCache={src:b,w:o.w,h:o.h,s:k,c:await resampleAsync(b,o.w,o.h,k).promise}}catch(e){}   // on failure scaleBg() tries again in the page
-      }
-      t0=performance.now();
-    }else if(performance.now()-t0>40){await nextFrame();t0=performance.now()}
+    if(v){if(!scaleCached(v.b,v.o)){goSlow();await prepScale(v.b,v.o)}t0=performance.now()}
+    else if(performance.now()-t0>40){goSlow();await nextFrame();t0=performance.now()}
   }
+}
+// Undo and redo: replayAsync() with the overlay ('busy.replaying', no Cancel, late) only when the replay is slow.
+async function replayBusy(){
+  let shown=false;
+  try{await replayAsync(()=>{shown=true;showBusy(t('busy.replaying'),null,true)})}
+  finally{if(shown)hideBusy()}
 }
 // A stencil removed by the eraser is listed (by its index in the history) in the "d" field of the erase operation
 // that touched it, so removing, undoing and redoing it are one history step. At that point of the history the
@@ -940,11 +953,17 @@ async function clearWork(all){
   b.addEventListener('contextmenu',e=>e.preventDefault());
   b.addEventListener('click',e=>{if(e.detail===0&&!b.disabled)clearWork(false)}); // keyboard
 })();
-$('undo').onclick=()=>{commitPending();if(!ops.length)return;const o=ops.pop();redoStack.push(o);replay();persist();ui();if(isResizeOp(o))fit();else render()};
-$('redo').onclick=()=>{commitPending();if(!redoStack.length)return;const o=redoStack.pop();ops.push(o);if(isResizeOp(o)){applyResizeOp(o);syncBgCache();persist();ui();fit()}else{if(o.d)replay();else drawOp(lc,o);persist();ui();render()}};
+$('undo').onclick=async()=>{commitPending();if(!ops.length)return;const o=ops.pop();redoStack.push(o);await replayBusy();persist();ui();if(isResizeOp(o))fit();else render()};
+$('redo').onclick=async()=>{
+  commitPending();if(!redoStack.length)return;const o=redoStack.pop();ops.push(o);
+  if(isResizeOp(o)){
+    if(o.t==='scale'&&!scaleCached(bg,o)){showBusy(t('busy.replaying'),null,true);try{await prepScale(bg,o)}finally{hideBusy()}}   // resampled in the worker
+    applyResizeOp(o);syncBgCache();persist();ui();fit();
+  }else{if(o.d)await replayBusy();else drawOp(lc,o);persist();ui();render()}
+};
 // Long press: jump to the very first (Undo) or the very last (Redo) step of the history.
-function undoAll(){commitPending();if(!ops.length)return;redoStack.push(...ops.reverse());ops=[];replay();persist();ui();fit()}   // reversed, so Redo gives the steps back in order
-function redoAll(){commitPending();if(!redoStack.length)return;ops.push(...redoStack.reverse());redoStack=[];replay();persist();ui();fit()}
+async function undoAll(){commitPending();if(!ops.length)return;redoStack.push(...ops.reverse());ops=[];await replayBusy();persist();ui();fit()}   // reversed, so Redo gives the steps back in order
+async function redoAll(){commitPending();if(!redoStack.length)return;ops.push(...redoStack.reverse());redoStack=[];await replayBusy();persist();ui();fit()}
 function longPress(b,action,ms=600){
   let timer=null,fired=false;
   const stop=()=>{b.classList.remove('holding');clearTimeout(timer);timer=null};

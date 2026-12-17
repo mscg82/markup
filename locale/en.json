@@ -128,6 +128,7 @@
   "busy.restoring": "Loading the saved work…",
   "busy.importing": "Importing the status…",
   "busy.snapshot": "Restoring the snapshot…",
+  "busy.replaying": "Updating the drawing…",
   "msg.scaled": "Background resized to {w} × {h} px.",
   "menu.settings": "Settings",
   "menu.reload": "Reload application",
