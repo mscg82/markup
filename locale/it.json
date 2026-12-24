@@ -81,6 +81,8 @@
   "picker.sv": "Saturazione e luminosità",
   "picker.hue": "Tonalità",
   "picker.hex": "Colore esadecimale",
+  "picker.pipette": "Preleva un colore dall'immagine",
+  "pick.hint": "Fai clic o tocca un punto dell'immagine per prelevarne il colore.",
   "msg.nothingToClear": "Non c'è nulla da cancellare.",
   "msg.cleared": "Disegno cancellato.",
   "msg.removedAll": "Disegno e immagine rimossi.",

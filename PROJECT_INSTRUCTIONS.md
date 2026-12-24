@@ -200,6 +200,19 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   `eraseWidth`/`stencilWidth`), applied to every tool of the group before the per-tool values. Keep that backward
   compatibility.
 
+### Pipette (color pick-up mode)
+
+- Only the toolbar picker has it: `createColorPicker({onPipette})` adds the button (`.cp-pick`) beside the hex field; the
+  dialog pickers do not pass it. Keep it that way (owner's choice). The button is disabled without an image (`ui()`).
+- `startPick()` shows `#pickLayer`, a transparent layer over the stage that takes every pointer event (so no hooks are
+  needed in `onDown`/`onMove`/`end`) and holds the message `#pickHint`. `pickId` is the picking pointer; further pointers
+  are ignored, so there is no pinch in this mode, while the wheel still zooms.
+- While the pointer is down `picker.set()` only previews the color; `pointerup` commits it with `colorChosen()` and
+  `savePrefs()` and leaves the mode; `pointercancel` drops the preview. `cancelPick()` (Escape, a press on the toolbar
+  except the zoom buttons, no background) restores the shown color with `markSw()`.
+- `colorAt()` reads one image pixel from `bg` + `L` + `pending`, not from the screen canvas, so zoom smoothing, the crop
+  dimming and handles do not alter it. Over the spotlight box it uses the box's mapping (`viaSpot`).
+
 ### Left toolbar controls
 
 - `layoutWidth()` adds `vexp` to the header when the toolbar is on the left and the expanded controls fit

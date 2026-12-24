@@ -64,6 +64,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;displa
 .cp-prev{width:36px;height:34px;border-radius:6px;border:1px solid var(--line);flex:none}
 .cp-hex,dialog input[type=number],dialog input[type=text],dialog select{background:#394147;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-height:36px;font:inherit}
 .cp-hex{flex:1;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace}
+.cp-pick{flex:none;width:38px;height:36px;padding:0;justify-content:center}
+
+/* color pick-up mode (pipette): a transparent layer over the stage takes every press, its message sits at the top left */
+#pickLayer{position:absolute;inset:0;z-index:26;touch-action:none;cursor:crosshair}
+#pickLayer[hidden]{display:none}
+#pickHint{position:absolute;left:10px;top:10px;max-width:calc(100% - 20px);background:var(--bar);border:1px solid var(--line);padding:6px 10px;border-radius:6px;pointer-events:none}
 
 /* main (hamburger) menu */
 #menuList{left:0;right:auto}

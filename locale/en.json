@@ -81,6 +81,8 @@
   "picker.sv": "Saturation and brightness",
   "picker.hue": "Hue",
   "picker.hex": "Hex color",
+  "picker.pipette": "Pick a color from the image",
+  "pick.hint": "Click or touch the image to pick up a color.",
   "msg.nothingToClear": "Nothing to clear.",
   "msg.cleared": "Drawing cleared.",
   "msg.removedAll": "Drawing and image removed.",
