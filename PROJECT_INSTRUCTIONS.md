@@ -24,6 +24,15 @@ Push the branch to `origin` soon after the version has been updated.
 When the owner announces that a new development cycle has finished, create a pull request to merge the current version
 branch into `origin/main` and switch back to branch `main`.
 
+### Pull requests (opened by the bot account)
+
+The owner reviews and approves pull requests with their own account, so they must be opened by the bot account, not with the
+session's own GitHub sign-in (in Claude's cloud sessions every GitHub API call is signed in as the owner, whatever token
+is sent). Push the branch as usual, then dispatch `.github/workflows/open-pr.yml` (it must be on `main`) with
+`mode=open` and `head`, `base`, `title`, `body`; it opens the PR with the `BOT_PR_TOKEN` Actions secret, assigns the
+owner and requests their review. `mode=check` only verifies the token (see the run summary). Then find the new PR in the
+repository's pull request list.
+
 ### Rollback points (git)
 
 - "Create a rollback point" = create a git tag `rollback/<short-name>` (or a branch, if the owner asks for one) on the
