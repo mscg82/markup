@@ -112,7 +112,7 @@ repository's pull request list.
   long press (700 ms) = also remove the background; both ask for confirmation and are not undoable.
 - Export: merge background + layer at full resolution to JPEG (`mergedCanvas()`).
 - `localStorage` keys: `markup.bg` (JPEG data URL), `markup.ops` (operations JSON), `markup.prefs` (color, colors,
-  widths, sharp), `markup.settings`, `markup.snapshots`, `markup.names` (last file names for Save JPEG / Export status;
+  widths, sharp, fillMode), `markup.settings`, `markup.snapshots`, `markup.names` (last file names for Save JPEG / Export status;
   forgotten when the canvas is cleared or replaced), `markup.toolbar`.
 - Offline: `sw.js` uses stale-while-revalidate. When a cached file is added, add it to `ASSETS`. After a deploy users
   must reload twice to get the new version.
@@ -186,6 +186,17 @@ ops/preferences and replays. Entries in older formats are dropped at load.
       live Letter 2 with the same `ch` anywhere.
     - Letter 2 and other stencils: no side effects.
 
+### Fill modes
+
+- `fillMode` is 'all' (whole image) or 'view' (visible area only); a long press on `#fillBtn` calls `toggleFillMode()`,
+  which also selects the tool. `syncFill()` sets the button's icon (`FILL_ICONS`) and labels, so they are not in
+  `index.html`. It is saved as `fillMode` in `markup.prefs` and in the `preferences` of the exported status and of the
+  snapshots; when it is missing (older saves) the current mode stays.
+- A fill made in 'view' mode carries `v:[x0,y0,x1,y1]` (whole image pixels, end excluded), taken by `visiblePart()` at
+  pointer down; through the spotlight it is the part its box shows. `applyFill()` treats that rectangle as the whole
+  image, so the result does not depend on the zoom at replay time. `v` is left out when the whole image is visible.
+  Fills without `v` must keep giving what they always gave.
+
 ### Per-tool widths and colors
 
 - `widths[key]` with `WKEYS` = pen, line, arrow, rect, circle, star, erase, stencil.x, stencil.circle, stencil.tri,
@@ -194,8 +205,8 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   (null for erase/pan); `curCKey` is the tool the color controls edit; `loadToolColor()` runs when a tool is chosen,
   `colorChosen(c)` when the user picks a color, `syncColor()` shows `colors[curCKey]`. The hidden `#color` input always
   mirrors the current tool's color, so drawing code keeps reading it.
-- Persistence: `markup.prefs` `{color,colors,widths,sharp}`; exported status is `version:2` with
-  `preferences:{color,colors,widths}`; snapshots store the same. `applyWidths(w,leg)` and `applyColors(c,leg)` also read
+- Persistence: `markup.prefs` `{color,colors,widths,sharp,fillMode}`; exported status is `version:2` with
+  `preferences:{color,colors,widths,fillMode}`; snapshots store the same. `applyWidths(w,leg)` and `applyColors(c,leg)` also read
   the legacy single values (prefs `draw`/`erase`/`stencil` widths and single `color`; status/snapshot `drawWidth`/
   `eraseWidth`/`stencilWidth`), applied to every tool of the group before the per-tool values. Keep that backward
   compatibility.
