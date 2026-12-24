@@ -1,0 +1,2 @@
+Test file for checking that pull requests are opened by the bot account.
+Delete this file (or close the PR) after the test.
