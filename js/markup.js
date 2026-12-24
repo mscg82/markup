@@ -473,7 +473,7 @@ function resize(){
 function render(){
   const d=devicePixelRatio||1;
   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#1f2326';ctx.fillRect(0,0,cv.width,cv.height);
-  if(!bg){crop=null;dropSpot();positionCrop();return}
+  if(!bg){crop=null;cancelPick();dropSpot();positionCrop();return}
   ctx.setTransform(d*s,0,0,d*s,d*ox,d*oy);
   ctx.imageSmoothingQuality='high';
   ctx.drawImage(bg,0,0);ctx.drawImage(L,0,0);
@@ -830,14 +830,15 @@ function updatePinch(){
   ox=pinch.ax-(pinch.ax-ox)/s*n;oy=pinch.ay-(pinch.ay-oy)/s*n;
   s=n;pinch.d=c.d;render();
 }
-cv.addEventListener('wheel',e=>{
+const onWheel=e=>{
   e.preventDefault();const q=local(e);zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015)),q[0],q[1]);
-},{passive:false});
+};
+cv.addEventListener('wheel',onWheel,{passive:false});
 
 /* ---------- UI ---------- */
 function ui(){
   showSize();
-  $('undo').disabled=!ops.length&&!pending;$('redo').disabled=!redoStack.length;$('miJpeg').disabled=!bg;$('miCopy').disabled=!bg;$('miResize').disabled=!bg;$('miSpot').disabled=!bg||!!spot;$('miExport').disabled=!bg;$('miSnapNew').disabled=!bg;$('clear').disabled=!bg;
+  $('undo').disabled=!ops.length&&!pending;$('redo').disabled=!redoStack.length;$('miJpeg').disabled=!bg;$('miCopy').disabled=!bg;$('miResize').disabled=!bg;$('miSpot').disabled=!bg||!!spot;$('miExport').disabled=!bg;$('miSnapNew').disabled=!bg;$('clear').disabled=!bg;$('cp').querySelector('.cp-pick').disabled=!bg;
   $('hint').style.display=bg?'none':'flex';
 }
 // The last drawing tool used before the eraser (not Move, not the eraser itself). Choosing a color while the
@@ -896,7 +897,7 @@ PALETTE.forEach(c=>{
   b.onclick=()=>{colorChosen(c);savePrefs()};sw.appendChild(b);
 });
 function markSw(){const v=$('color').value.toLowerCase();picker.set(v);sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===v))}
-const picker=createColorPicker({mount:$('cp'),input:$('color'),palette:PALETTE,onChange:(c,final)=>{colorChosen(c);if(final)savePrefs()}});
+const picker=createColorPicker({mount:$('cp'),input:$('color'),palette:PALETTE,onPipette:startPick,onChange:(c,final)=>{colorChosen(c);if(final)savePrefs()}});
 function syncColor(){$('color').value=colors[curCKey];markSw()}   // show the remembered color of the current tool
 function loadToolColor(){const k=ckey();if(k){curCKey=k;syncColor()}}   // a tool was chosen
 function colorChosen(c){   // the user picked a color: it belongs to the tool being used (the eraser gives way to the last drawing tool)
@@ -1719,6 +1720,50 @@ cropOk.onclick=()=>{
 };
 cropNo.onclick=cancelCrop;   // touch devices have no Escape key
 addEventListener('keydown',e=>{if(e.key==='Escape'&&crop&&!(e.target.closest&&e.target.closest('dialog')))cancelCrop()});
+
+/* ---------- color pick-up mode (pipette) ---------- */
+// Started by the pipette button of the toolbar color picker. A transparent layer (#pickLayer) covers the stage, so the
+// drawing tools, the handles and the spotlight box get no pointer events meanwhile. While the pointer is down the color
+// under it is only shown in the color button; releasing makes it the color of the current tool and leaves the mode.
+// Escape or a press on the toolbar (except the zoom buttons) leaves it without changing the color.
+const pickLayer=$('pickLayer');
+let pickId=null,pickCol=null;   // pointer that is picking; color under it (null: it has not been over the image yet)
+const pickCtx=(()=>{const c=document.createElement('canvas');c.width=c.height=1;return c.getContext('2d',{willReadFrequently:true})})();
+function startPick(){if(bg){pickId=pickCol=null;pickLayer.hidden=false}}
+function cancelPick(){if(!pickLayer.hidden){pickLayer.hidden=true;pickId=pickCol=null;markSw()}}   // markSw: the color button shows the current color again
+function colorAt(e){   // color of the image pixel (background + drawing + shape not placed yet) under the pointer; null outside the image
+  const r=spot&&!spot.collapsed?spotCv.getBoundingClientRect():null;
+  viaSpot=!!r&&e.clientX>=r.left&&e.clientX<r.right&&e.clientY>=r.top&&e.clientY<r.bottom;   // over the spotlight box: what the box shows there
+  const p=toImg(e);viaSpot=false;
+  const x=Math.floor(p[0]),y=Math.floor(p[1]);
+  if(x<0||y<0||x>=bg.width||y>=bg.height)return null;
+  pickCtx.setTransform(1,0,0,1,0,0);pickCtx.clearRect(0,0,1,1);
+  pickCtx.setTransform(1,0,0,1,-x,-y);pickCtx.drawImage(bg,0,0);pickCtx.drawImage(L,0,0);
+  if(pending)drawOp(pickCtx,pending);
+  const d=pickCtx.getImageData(0,0,1,1).data;
+  return'#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+function pickMove(e){const c=colorAt(e);if(c){pickCol=c;picker.set(c)}}   // outside the image the last color stays
+pickLayer.addEventListener('pointerdown',e=>{
+  if(pickId!==null||e.button!==0)return;
+  pickId=e.pointerId;pickCol=null;pickLayer.setPointerCapture(e.pointerId);pickMove(e);
+});
+pickLayer.addEventListener('pointermove',e=>{if(e.pointerId===pickId)pickMove(e)});
+pickLayer.addEventListener('pointerup',e=>{
+  if(e.pointerId!==pickId)return;
+  pickMove(e);const c=pickCol;
+  pickId=pickCol=null;if(!c)return;   // never over the image: keep waiting
+  pickLayer.hidden=true;colorChosen(c);savePrefs();
+});
+pickLayer.addEventListener('pointercancel',e=>{if(e.pointerId===pickId){pickId=pickCol=null;markSw()}});
+pickLayer.addEventListener('touchend',e=>e.preventDefault(),{passive:false});   // no click on what is under the layer once it is gone
+pickLayer.addEventListener('contextmenu',e=>e.preventDefault());
+pickLayer.addEventListener('wheel',onWheel,{passive:false});
+document.querySelector('header').addEventListener('pointerdown',e=>{if(!e.target.closest('#zo,#fit,#zi'))cancelPick()});
+addEventListener('keydown',e=>{   // capture phase: Escape leaves only this mode, not also a crop selection below it
+  if(e.key!=='Escape'||pickLayer.hidden||!$('busy').hidden||document.querySelector('dialog[open]'))return;
+  e.preventDefault();e.stopImmediatePropagation();cancelPick();
+},true);
 
 /* ---------- spotlight ---------- */
 // A live view of a part of the image (background + drawing + the shape being drawn) in a floating box over the canvas.
