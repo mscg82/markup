@@ -89,7 +89,7 @@ this program (see the LICENSE file). If not, see <https://www.gnu.org/licenses/>
   <div class="g" id="tools" role="group" data-i18n-aria-label="tools.label">
     <div class="row">
     <button data-t="pen" aria-pressed="true" data-i18n-title="tool.pen.title" data-i18n-aria-label="tool.pen.label"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg></button>
-    <button data-t="fill" aria-pressed="false" data-i18n-title="tool.fill.title" data-i18n-aria-label="tool.fill.label"><svg viewBox="0 0 24 24"><path d="M6 10l6-6 7 7-6 6a2 2 0 0 1-2.8 0L6 12.8a2 2 0 0 1 0-2.8z"/><path d="M6.5 10.5h11"/><path d="M20 15s-2 2.4-2 3.6a2 2 0 0 0 4 0C22 17.4 20 15 20 15z"/></svg></button>
+    <button id="fillBtn" data-t="fill" aria-pressed="false"></button>
     </div>
     <div class="row">
     <div class="menu" id="shapesMenu">
@@ -156,6 +156,7 @@ this program (see the LICENSE file). If not, see <https://www.gnu.org/licenses/>
   <div id="spot" hidden role="group"><canvas id="spotCv"></canvas><div class="sp-col"><button id="spMove" type="button" class="spb"></button><button id="spCol" type="button" class="spb"></button><button id="spClose" type="button" class="spb"></button></div></div>
   <div id="hint"><span data-i18n="hint.start"></span><span data-i18n="hint.nav"></span></div>
   <div id="msg"></div>
+  <div id="pickLayer" hidden><div id="pickHint" role="status" data-i18n="pick.hint"></div></div>
   <div id="busy" hidden tabindex="-1" role="alertdialog" aria-live="polite" aria-labelledby="busyText"><div class="busy-box"><div class="spinner" aria-hidden="true"></div><p id="busyText"></p><button id="busyCancel" type="button" data-i18n="common.cancel"></button></div></div>
   <div id="dim" data-i18n-aria-label="app.imageSizeLabel"></div>
   <div id="ver" data-i18n-aria-label="app.versionLabel"></div>

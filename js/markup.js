@@ -42,6 +42,8 @@ function applyWidths(w,leg){
   if(leg){for(const k of['pen',...SHAPE_KEYS])set(k,leg.draw);set('erase',leg.erase);for(const k of STENCIL_KEYS)set(k,leg.stencil)}
   if(w&&typeof w==='object')for(const k of WKEYS)set(k,w[k]);
 }
+let fillMode='all';   // fill tool: 'all' = the fill can spread over the whole image, 'view' = only over the part that is visible when it is made
+function applyFillMode(m){if(m==='all'||m==='view')fillMode=m}   // missing in older saves: unchanged
 let lastSharp=1;   // sharpness used by the last Resize background (0 off, 1 normal, 2 strong); remembered with the pen widths
 let stencilKind='x',stencilChar='A',eraseSt=[];   // current stencil, its letter; stencils the running eraser stroke could still remove
 let viaSpot=false,spotId=null,spotPt=null;   // viaSpot: the pointer event being handled comes from the spotlight box; spotId: pointer drawing through it; spotPt: pointer position over it (its pixels) for the eraser footprint
@@ -70,7 +72,7 @@ function keepOnScreen(el){
   if(r.left+shift<m)shift=m-r.left;         // never past the left edge either
   el.style.left=shift+'px';
 }
-const APP_VERSION='v38';   // keep in step with CACHE in sw.js
+const APP_VERSION='v39';   // keep in step with CACHE in sw.js
 $('ver').textContent=t('app.version',{version:APP_VERSION});
 
 /* ---------- settings (persisted in localStorage) ---------- */
@@ -211,13 +213,16 @@ function drawOp(c,o){
 // Flood fill. A fill op stores only {color, seed point, tolerance}; its pixels are recomputed
 // from the drawing layer (all earlier operations) whenever the history is replayed.
 // The background image is ignored: only what the user drew acts as a boundary.
+// A fill made in the visible-area mode also stores v:[x0,y0,x1,y1], the part of the image (whole pixels, x1/y1 excluded)
+// that was visible: the fill works as if the image ended there, so a replay does not depend on the current zoom.
 const FILL_TOL=32;   // max difference per channel for drawn pixels to count as "the same color"
 function applyFill(o){
-  const w=bg.width,h=bg.height,sx=Math.floor(o.x),sy=Math.floor(o.y);
+  const [x0,y0,x1,y1]=o.v||[0,0,bg.width,bg.height];
+  const w=Math.min(x1,bg.width)-x0,h=Math.min(y1,bg.height)-y0,sx=Math.floor(o.x)-x0,sy=Math.floor(o.y)-y0;   // from here on, in pixels of that part
   const m=/^#([0-9a-f]{6})$/i.exec(o.c);
   if(!m||sx<0||sy<0||sx>=w||sy>=h)return;
   const fr=parseInt(m[1].slice(0,2),16),fg=parseInt(m[1].slice(2,4),16),fb=parseInt(m[1].slice(4,6),16);
-  const img=lc.getImageData(0,0,w,h),d=img.data,tol=o.tol;
+  const img=lc.getImageData(x0,y0,w,h),d=img.data,tol=o.tol;
   const i0=(sy*w+sx)*4,tr=d[i0],tg=d[i0+1],tb=d[i0+2],ta=d[i0+3];
   const EMPTY=40;   // alpha at or below this counts as "nothing drawn here"
   const ok=ta<=EMPTY
@@ -245,13 +250,18 @@ function applyFill(o){
       if(a<255){const t=a/255;d[i]=Math.round(d[i]*t+fr*(1-t));d[i+1]=Math.round(d[i+1]*t+fg*(1-t));d[i+2]=Math.round(d[i+2]*t+fb*(1-t));d[i+3]=255}
     }
   }
-  lc.putImageData(img,0,0);
+  lc.putImageData(img,x0,y0);
+}
+function visiblePart(){   // the part of the image on screen (through the spotlight: the part its box shows); undefined when it is the whole image
+  const q=viaSpot&&spotRect(),b=q?[q.x,q.y,q.x+q.w,q.y+q.h]:[-ox/s,-oy/s,(viewW-ox)/s,(viewH-oy)/s];
+  const v=[Math.max(0,Math.floor(b[0])),Math.max(0,Math.floor(b[1])),Math.min(bg.width,Math.ceil(b[2])),Math.min(bg.height,Math.ceil(b[3]))];
+  return v[0]===0&&v[1]===0&&v[2]===bg.width&&v[3]===bg.height?undefined:v;
 }
 function commitFill(f){
   if(!bg)return;
   const x=Math.floor(f.p[0]),y=Math.floor(f.p[1]);
   if(x<0||y<0||x>=bg.width||y>=bg.height)return;
-  const o={t:'fill',c:f.c,x,y,tol:FILL_TOL};
+  const o={t:'fill',c:f.c,x,y,tol:FILL_TOL};if(f.v)o.v=f.v;
   applyFill(o);ops.push(o);redoStack=[];persist();ui();render();
 }
 // bg0 is the background as loaded or created; bg is what is shown: bg0 enlarged by the "frame" operations of the
@@ -473,7 +483,7 @@ function resize(){
 function render(){
   const d=devicePixelRatio||1;
   ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#1f2326';ctx.fillRect(0,0,cv.width,cv.height);
-  if(!bg){crop=null;dropSpot();positionCrop();return}
+  if(!bg){crop=null;cancelPick();dropSpot();positionCrop();return}
   ctx.setTransform(d*s,0,0,d*s,d*ox,d*oy);
   ctx.imageSmoothingQuality='high';
   ctx.drawImage(bg,0,0);ctx.drawImage(L,0,0);
@@ -579,7 +589,7 @@ function onDown(e){   // pointer down on the canvas, or on the spotlight box (si
     press={id:e.pointerId,t0:now,x:e.clientX,y:e.clientY,moved:false,redo:redoStack};
   }else press=null;
   if(!viaSpot&&(tool==='pan'||spaceDown||e.button===1||e.button===2)){panning=true;last=local(e);setCursor();return}
-  if(tool==='fill'){fillTap={id:e.pointerId,p:toImg(e),sx:e.clientX,sy:e.clientY,c:$('color').value};return}   // applied on release
+  if(tool==='fill'){fillTap={id:e.pointerId,p:toImg(e),sx:e.clientX,sy:e.clientY,c:$('color').value,v:fillMode==='view'?visiblePart():undefined};return}   // applied on release
   if(pending){tapTrack={id:e.pointerId,sx:e.clientX,sy:e.clientY,p0:toImg(e)};return}   // a tap places the pending shape; a drag places it and starts a new one
   if(tool==='erase')viaSpot?spotEraserAt(e):eraserPt=local(e);
   const p=toImg(e),w=widths[wkey()],c=$('color').value;
@@ -830,14 +840,15 @@ function updatePinch(){
   ox=pinch.ax-(pinch.ax-ox)/s*n;oy=pinch.ay-(pinch.ay-oy)/s*n;
   s=n;pinch.d=c.d;render();
 }
-cv.addEventListener('wheel',e=>{
+const onWheel=e=>{
   e.preventDefault();const q=local(e);zoomAt(Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015)),q[0],q[1]);
-},{passive:false});
+};
+cv.addEventListener('wheel',onWheel,{passive:false});
 
 /* ---------- UI ---------- */
 function ui(){
   showSize();
-  $('undo').disabled=!ops.length&&!pending;$('redo').disabled=!redoStack.length;$('miJpeg').disabled=!bg;$('miCopy').disabled=!bg;$('miResize').disabled=!bg;$('miSpot').disabled=!bg||!!spot;$('miExport').disabled=!bg;$('miSnapNew').disabled=!bg;$('clear').disabled=!bg;
+  $('undo').disabled=!ops.length&&!pending;$('redo').disabled=!redoStack.length;$('miJpeg').disabled=!bg;$('miCopy').disabled=!bg;$('miResize').disabled=!bg;$('miSpot').disabled=!bg||!!spot;$('miExport').disabled=!bg;$('miSnapNew').disabled=!bg;$('clear').disabled=!bg;$('cp').querySelector('.cp-pick').disabled=!bg;
   $('hint').style.display=bg?'none':'flex';
 }
 // The last drawing tool used before the eraser (not Move, not the eraser itself). Choosing a color while the
@@ -878,16 +889,33 @@ function syncWidth(){
 }
 function setWidth(v){widths[wkey()]=v;if(tool==='erase')render();if(pending&&tool!=='erase'&&tool!=='stencil'){pending.w=v;render()}syncWidth();savePrefs()}
 const PK='markup.prefs';
-function savePrefs(){try{localStorage.setItem(PK,JSON.stringify({color:$('color').value,colors,widths,sharp:lastSharp}))}catch(e){}}
+function savePrefs(){try{localStorage.setItem(PK,JSON.stringify({color:$('color').value,colors,widths,sharp:lastSharp,fillMode}))}catch(e){}}
 try{
   const p=JSON.parse(localStorage.getItem(PK)||'null');
   if(p){
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.draw,erase:p.erase,stencil:p.stencil});   // p.draw/erase/stencil: saved by older versions
     if(p.sharp===0||p.sharp===1||p.sharp===2)lastSharp=p.sharp;
+    applyFillMode(p.fillMode);
   }
 }catch(e){}
 syncWidth();
+// Fill button: a click chooses the tool, a long press switches between the two fill modes (and chooses the tool too).
+const FILL_ICONS={
+  all:'<svg viewBox="0 0 24 24"><path d="M6 10l6-6 7 7-6 6a2 2 0 0 1-2.8 0L6 12.8a2 2 0 0 1 0-2.8z"/><path d="M6.5 10.5h11"/><path d="M20 15s-2 2.4-2 3.6a2 2 0 0 0 4 0C22 17.4 20 15 20 15z"/></svg>',
+  // the same bucket inside the corners of the view
+  view:'<svg viewBox="0 0 24 24"><path d="M1.5 6V1.5H6M18 1.5h4.5V6M22.5 18v4.5H18M6 22.5H1.5V18"/><g transform="translate(2.7 3.6) scale(.7)" stroke-width="2.5"><path d="M6 10l6-6 7 7-6 6a2 2 0 0 1-2.8 0L6 12.8a2 2 0 0 1 0-2.8z"/><path d="M6.5 10.5h11"/><path d="M20 15s-2 2.4-2 3.6a2 2 0 0 0 4 0C22 17.4 20 15 20 15z"/></g></svg>'
+};
+const fillBtn=$('fillBtn');
+function syncFill(){   // icon and labels of the fill button for the current mode
+  const k=fillMode==='view'?'tool.fillView':'tool.fill';
+  fillBtn.innerHTML=FILL_ICONS[fillMode];fillBtn.title=t(k+'.title');fillBtn.setAttribute('aria-label',t(k+'.label'));
+}
+function toggleFillMode(){
+  fillMode=fillMode==='view'?'all':'view';syncFill();selectToolButton(fillBtn);savePrefs();
+  msg(t(fillMode==='view'?'msg.fillView':'msg.fillAll'));
+}
+syncFill();
 const PALETTE=['#e63946','#f77f00','#fcbf49','#2a9d8f','#06d6a0','#118ab2','#7b2cbf','#ff4da6',
   '#000000','#4a4a4a','#9a9a9a','#ffffff','#8b5a2b','#1d3557','#a7c957','#00b4d8'];
 const sw=$('sw');
@@ -896,7 +924,7 @@ PALETTE.forEach(c=>{
   b.onclick=()=>{colorChosen(c);savePrefs()};sw.appendChild(b);
 });
 function markSw(){const v=$('color').value.toLowerCase();picker.set(v);sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===v))}
-const picker=createColorPicker({mount:$('cp'),input:$('color'),palette:PALETTE,onChange:(c,final)=>{colorChosen(c);if(final)savePrefs()}});
+const picker=createColorPicker({mount:$('cp'),input:$('color'),palette:PALETTE,onPipette:startPick,onChange:(c,final)=>{colorChosen(c);if(final)savePrefs()}});
 function syncColor(){$('color').value=colors[curCKey];markSw()}   // show the remembered color of the current tool
 function loadToolColor(){const k=ckey();if(k){curCKey=k;syncColor()}}   // a tool was chosen
 function colorChosen(c){   // the user picked a color: it belongs to the tool being used (the eraser gives way to the last drawing tool)
@@ -977,7 +1005,7 @@ function longPress(b,action,ms=600){
   b.addEventListener('contextmenu',e=>e.preventDefault());
   b.addEventListener('click',e=>{if(fired){fired=false;e.stopImmediatePropagation()}},true);   // the click that ends a long press is not a short press
 }
-longPress($('undo'),undoAll);longPress($('redo'),redoAll);
+longPress($('undo'),undoAll);longPress($('redo'),redoAll);longPress(fillBtn,toggleFillMode);
 $('zi').onclick=()=>{const r=cv.getBoundingClientRect();zoomAt(1.25,r.width/2,r.height/2)};
 $('zo').onclick=()=>{const r=cv.getBoundingClientRect();zoomAt(.8,r.width/2,r.height/2)};
 $('fit').onclick=fit;
@@ -1118,7 +1146,7 @@ function buildStatus(){   // the application status; shared by Export status and
     format:'markup-status',version:2,exportedAt:new Date().toISOString(),
     background:bg0.toDataURL('image/jpeg',.88),   // the original background; the frames are in the operations
     operations:ops,
-    preferences:{color:$('color').value,colors:{...colors},widths:{...widths}}
+    preferences:{color:$('color').value,colors:{...colors},widths:{...widths},fillMode}
   };
 }
 function exportStatus(name){
@@ -1130,7 +1158,8 @@ function validOp(o){
   if(o&&o.t==='scale')return (o.s===undefined||o.s===0||o.s===1||o.s===2)&&Number.isInteger(o.w)&&Number.isInteger(o.h)&&o.w>=1&&o.h>=1&&o.w<=MAXDIM&&o.h<=MAXDIM;
   if(o&&o.t==='crop')return [o.x,o.y,o.w,o.h].every(Number.isInteger)&&o.x>=0&&o.y>=0&&o.w>=1&&o.h>=1&&o.x<=MAXDIM&&o.y<=MAXDIM&&o.w<=MAXDIM&&o.h<=MAXDIM;
   if(o&&o.t==='frame')return [o.top,o.right,o.bottom,o.left].every(v=>Number.isInteger(v)&&v>=0&&v<=MAXDIM)&&typeof o.c==='string'&&/^#[0-9a-f]{6}$/i.test(o.c);
-  if(o&&o.t==='fill')return typeof o.c==='string'&&num(o.x)&&num(o.y)&&num(o.tol);
+  if(o&&o.t==='fill')return typeof o.c==='string'&&num(o.x)&&num(o.y)&&num(o.tol)&&
+    (o.v===undefined||(Array.isArray(o.v)&&o.v.length===4&&o.v.every(n=>Number.isInteger(n)&&n>=0&&n<=MAXDIM)&&o.v[0]<o.v[2]&&o.v[1]<o.v[3]));
   if(!o||typeof o!=='object'||!num(o.w)||typeof o.c!=='string')return false;
   if((o.t==='erase'||o.t==='stencil')&&o.d!==undefined&&!(Array.isArray(o.d)&&o.d.every(Number.isInteger)))return false;
   if(o.t==='stencil')return ['x','circle','tri','square','char'].includes(o.k)&&(o.lt===undefined||(o.lt===2&&o.k==='char'))&&num(o.cx)&&num(o.cy)&&o.w>0&&(o.k!=='char'||(typeof o.ch==='string'&&o.ch.length>=1&&o.ch.length<=4));
@@ -1159,6 +1188,7 @@ async function restoreStatus(st,okMsg){
     const p=st.preferences||{};
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
+    applyFillMode(p.fillMode);syncFill();
     syncWidth();syncColor();savePrefs();await persistBg();   // the JPEG is encoded off the main thread, still behind the overlay
   }finally{hideBusy()}
   ui();fit();msg(okMsg);
@@ -1224,7 +1254,7 @@ async function confirmSnapshot(){
   if(!n){const e=$('snapErr');e.textContent=t('snapdlg.error');e.hidden=false;return}
   $('snapOk').disabled=true;                                   // compressing is asynchronous: ignore a second click
   const entry={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:n,created:Date.now(),
-    ...await packSnapshot({operations:ops,preferences:{color:$('color').value,colors:{...colors},widths:{...widths}}})};   // packing copies the ops
+    ...await packSnapshot({operations:ops,preferences:{color:$('color').value,colors:{...colors},widths:{...widths},fillMode}})};   // packing copies the ops
   snaps.push(entry);
   if(!saveSnaps()){snaps.pop();const e=$('snapErr');e.textContent=t('snapdlg.full');e.hidden=false;$('snapOk').disabled=false;return}   // quota exceeded: nothing was changed
   snapDlg.close();renderSnaps();msg(t('msg.snapSaved',{name:n}));
@@ -1247,6 +1277,7 @@ async function restoreSnapshot(id){
     const p=d.preferences||{};
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
+    applyFillMode(p.fillMode);syncFill();
     syncWidth();syncColor();savePrefs();persist();ui();fit();showSize();msg(t('msg.snapRestored',{name:s.name}));
   }catch(e){msg(t('msg.badStatus'))}
 }
@@ -1719,6 +1750,50 @@ cropOk.onclick=()=>{
 };
 cropNo.onclick=cancelCrop;   // touch devices have no Escape key
 addEventListener('keydown',e=>{if(e.key==='Escape'&&crop&&!(e.target.closest&&e.target.closest('dialog')))cancelCrop()});
+
+/* ---------- color pick-up mode (pipette) ---------- */
+// Started by the pipette button of the toolbar color picker. A transparent layer (#pickLayer) covers the stage, so the
+// drawing tools, the handles and the spotlight box get no pointer events meanwhile. While the pointer is down the color
+// under it is only shown in the color button; releasing makes it the color of the current tool and leaves the mode.
+// Escape or a press on the toolbar (except the zoom buttons) leaves it without changing the color.
+const pickLayer=$('pickLayer');
+let pickId=null,pickCol=null;   // pointer that is picking; color under it (null: it has not been over the image yet)
+const pickCtx=(()=>{const c=document.createElement('canvas');c.width=c.height=1;return c.getContext('2d',{willReadFrequently:true})})();
+function startPick(){if(bg){pickId=pickCol=null;pickLayer.hidden=false}}
+function cancelPick(){if(!pickLayer.hidden){pickLayer.hidden=true;pickId=pickCol=null;markSw()}}   // markSw: the color button shows the current color again
+function colorAt(e){   // color of the image pixel (background + drawing + shape not placed yet) under the pointer; null outside the image
+  const r=spot&&!spot.collapsed?spotCv.getBoundingClientRect():null;
+  viaSpot=!!r&&e.clientX>=r.left&&e.clientX<r.right&&e.clientY>=r.top&&e.clientY<r.bottom;   // over the spotlight box: what the box shows there
+  const p=toImg(e);viaSpot=false;
+  const x=Math.floor(p[0]),y=Math.floor(p[1]);
+  if(x<0||y<0||x>=bg.width||y>=bg.height)return null;
+  pickCtx.setTransform(1,0,0,1,0,0);pickCtx.clearRect(0,0,1,1);
+  pickCtx.setTransform(1,0,0,1,-x,-y);pickCtx.drawImage(bg,0,0);pickCtx.drawImage(L,0,0);
+  if(pending)drawOp(pickCtx,pending);
+  const d=pickCtx.getImageData(0,0,1,1).data;
+  return'#'+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+function pickMove(e){const c=colorAt(e);if(c){pickCol=c;picker.set(c)}}   // outside the image the last color stays
+pickLayer.addEventListener('pointerdown',e=>{
+  if(pickId!==null||e.button!==0)return;
+  pickId=e.pointerId;pickCol=null;pickLayer.setPointerCapture(e.pointerId);pickMove(e);
+});
+pickLayer.addEventListener('pointermove',e=>{if(e.pointerId===pickId)pickMove(e)});
+pickLayer.addEventListener('pointerup',e=>{
+  if(e.pointerId!==pickId)return;
+  pickMove(e);const c=pickCol;
+  pickId=pickCol=null;if(!c)return;   // never over the image: keep waiting
+  pickLayer.hidden=true;colorChosen(c);savePrefs();
+});
+pickLayer.addEventListener('pointercancel',e=>{if(e.pointerId===pickId){pickId=pickCol=null;markSw()}});
+pickLayer.addEventListener('touchend',e=>e.preventDefault(),{passive:false});   // no click on what is under the layer once it is gone
+pickLayer.addEventListener('contextmenu',e=>e.preventDefault());
+pickLayer.addEventListener('wheel',onWheel,{passive:false});
+document.querySelector('header').addEventListener('pointerdown',e=>{if(!e.target.closest('#zo,#fit,#zi'))cancelPick()});
+addEventListener('keydown',e=>{   // capture phase: Escape leaves only this mode, not also a crop selection below it
+  if(e.key!=='Escape'||pickLayer.hidden||!$('busy').hidden||document.querySelector('dialog[open]'))return;
+  e.preventDefault();e.stopImmediatePropagation();cancelPick();
+},true);
 
 /* ---------- spotlight ---------- */
 // A live view of a part of the image (background + drawing + the shape being drawn) in a floating box over the canvas.

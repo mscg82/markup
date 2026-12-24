@@ -1,0 +1,76 @@
+# Opens pull requests with the bot account's token (secret BOT_PR_TOKEN), so the
+# owner can review and approve them as a different user.
+# mode "check": only verifies the token (who it belongs to, access to this repo).
+# mode "open": opens a PR from `head` into `base`, assigns the owner and requests
+# their review.
+name: Open PR as bot
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check or open"
+        required: true
+        default: check
+        type: choice
+        options: [check, open]
+      head:
+        description: "Branch to merge"
+        required: false
+      base:
+        description: "Target branch"
+        required: false
+        default: main
+      title:
+        description: "PR title"
+        required: false
+      body:
+        description: "PR description (Markdown)"
+        required: false
+      reviewer:
+        description: "User to assign and ask for review"
+        required: false
+        default: mscg82
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.BOT_PR_TOKEN }}
+      REPO: ${{ github.repository }}
+      MODE: ${{ inputs.mode }}
+      HEAD_BRANCH: ${{ inputs.head }}
+      BASE_BRANCH: ${{ inputs.base }}
+      PR_TITLE: ${{ inputs.title }}
+      PR_BODY: ${{ inputs.body }}
+      REVIEWER: ${{ inputs.reviewer }}
+    steps:
+      - name: Check token
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::error::Secret BOT_PR_TOKEN is missing"; exit 1; fi
+          login=$(gh api user --jq .login)
+          perms=$(gh api "repos/$REPO" --jq '.permissions | to_entries | map(select(.value)) | map(.key) | join(",")')
+          echo "Token belongs to: $login"
+          echo "Permissions on $REPO: $perms"
+          {
+            echo "Token belongs to: \`$login\`"
+            echo
+            echo "Permissions on \`$REPO\`: \`$perms\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          case ",$perms," in *,push,*) ;; *) echo "::error::$login has no write access to $REPO"; exit 1;; esac
+
+      - name: Open pull request
+        if: inputs.mode == 'open'
+        run: |
+          if [ -z "$HEAD_BRANCH" ] || [ -z "$PR_TITLE" ]; then echo "::error::head and title are required"; exit 1; fi
+          number=$(jq -n --arg t "$PR_TITLE" --arg h "$HEAD_BRANCH" --arg b "${BASE_BRANCH:-main}" --arg d "$PR_BODY" \
+            '{title:$t, head:$h, base:$b, body:$d}' | gh api "repos/$REPO/pulls" --input - --jq .number)
+          echo "Opened PR #$number"
+          echo "Opened PR #$number: https://github.com/$REPO/pull/$number" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$REVIEWER" ]; then
+            gh api "repos/$REPO/issues/$number/assignees" -f "assignees[]=$REVIEWER" --silent || echo "::warning::Could not assign $REVIEWER"
+            gh api "repos/$REPO/pulls/$number/requested_reviewers" -f "reviewers[]=$REVIEWER" --silent || echo "::warning::Could not request review from $REVIEWER"
+          fi

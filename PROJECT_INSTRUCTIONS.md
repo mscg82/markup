@@ -24,6 +24,15 @@ Push the branch to `origin` soon after the version has been updated.
 When the owner announces that a new development cycle has finished, create a pull request to merge the current version
 branch into `origin/main` and switch back to branch `main`.
 
+### Pull requests (opened by the bot account)
+
+The owner reviews and approves pull requests with their own account, so they must be opened by the bot account, not with the
+session's own GitHub sign-in (in Claude's cloud sessions every GitHub API call is signed in as the owner, whatever token
+is sent). Push the branch as usual, then dispatch `.github/workflows/open-pr.yml` (it must be on `main`) with
+`mode=open` and `head`, `base`, `title`, `body`; it opens the PR with the `BOT_PR_TOKEN` Actions secret, assigns the
+owner and requests their review. `mode=check` only verifies the token (see the run summary). Then find the new PR in the
+repository's pull request list.
+
 ### Rollback points (git)
 
 - "Create a rollback point" = create a git tag `rollback/<short-name>` (or a branch, if the owner asks for one) on the
@@ -103,7 +112,7 @@ branch into `origin/main` and switch back to branch `main`.
   long press (700 ms) = also remove the background; both ask for confirmation and are not undoable.
 - Export: merge background + layer at full resolution to JPEG (`mergedCanvas()`).
 - `localStorage` keys: `markup.bg` (JPEG data URL), `markup.ops` (operations JSON), `markup.prefs` (color, colors,
-  widths, sharp), `markup.settings`, `markup.snapshots`, `markup.names` (last file names for Save JPEG / Export status;
+  widths, sharp, fillMode), `markup.settings`, `markup.snapshots`, `markup.names` (last file names for Save JPEG / Export status;
   forgotten when the canvas is cleared or replaced), `markup.toolbar`.
 - Offline: `sw.js` uses stale-while-revalidate. When a cached file is added, add it to `ASSETS`. After a deploy users
   must reload twice to get the new version.
@@ -177,6 +186,17 @@ ops/preferences and replays. Entries in older formats are dropped at load.
       live Letter 2 with the same `ch` anywhere.
     - Letter 2 and other stencils: no side effects.
 
+### Fill modes
+
+- `fillMode` is 'all' (whole image) or 'view' (visible area only); a long press on `#fillBtn` calls `toggleFillMode()`,
+  which also selects the tool. `syncFill()` sets the button's icon (`FILL_ICONS`) and labels, so they are not in
+  `index.html`. It is saved as `fillMode` in `markup.prefs` and in the `preferences` of the exported status and of the
+  snapshots; when it is missing (older saves) the current mode stays.
+- A fill made in 'view' mode carries `v:[x0,y0,x1,y1]` (whole image pixels, end excluded), taken by `visiblePart()` at
+  pointer down; through the spotlight it is the part its box shows. `applyFill()` treats that rectangle as the whole
+  image, so the result does not depend on the zoom at replay time. `v` is left out when the whole image is visible.
+  Fills without `v` must keep giving what they always gave.
+
 ### Per-tool widths and colors
 
 - `widths[key]` with `WKEYS` = pen, line, arrow, rect, circle, star, erase, stencil.x, stencil.circle, stencil.tri,
@@ -185,11 +205,24 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   (null for erase/pan); `curCKey` is the tool the color controls edit; `loadToolColor()` runs when a tool is chosen,
   `colorChosen(c)` when the user picks a color, `syncColor()` shows `colors[curCKey]`. The hidden `#color` input always
   mirrors the current tool's color, so drawing code keeps reading it.
-- Persistence: `markup.prefs` `{color,colors,widths,sharp}`; exported status is `version:2` with
-  `preferences:{color,colors,widths}`; snapshots store the same. `applyWidths(w,leg)` and `applyColors(c,leg)` also read
+- Persistence: `markup.prefs` `{color,colors,widths,sharp,fillMode}`; exported status is `version:2` with
+  `preferences:{color,colors,widths,fillMode}`; snapshots store the same. `applyWidths(w,leg)` and `applyColors(c,leg)` also read
   the legacy single values (prefs `draw`/`erase`/`stencil` widths and single `color`; status/snapshot `drawWidth`/
   `eraseWidth`/`stencilWidth`), applied to every tool of the group before the per-tool values. Keep that backward
   compatibility.
+
+### Pipette (color pick-up mode)
+
+- Only the toolbar picker has it: `createColorPicker({onPipette})` adds the button (`.cp-pick`) beside the hex field; the
+  dialog pickers do not pass it. Keep it that way (owner's choice). The button is disabled without an image (`ui()`).
+- `startPick()` shows `#pickLayer`, a transparent layer over the stage that takes every pointer event (so no hooks are
+  needed in `onDown`/`onMove`/`end`) and holds the message `#pickHint`. `pickId` is the picking pointer; further pointers
+  are ignored, so there is no pinch in this mode, while the wheel still zooms.
+- While the pointer is down `picker.set()` only previews the color; `pointerup` commits it with `colorChosen()` and
+  `savePrefs()` and leaves the mode; `pointercancel` drops the preview. `cancelPick()` (Escape, a press on the toolbar
+  except the zoom buttons, no background) restores the shown color with `markSw()`.
+- `colorAt()` reads one image pixel from `bg` + `L` + `pending`, not from the screen canvas, so zoom smoothing, the crop
+  dimming and handles do not alter it. Over the spotlight box it uses the box's mapping (`viaSpot`).
 
 ### Left toolbar controls
 
