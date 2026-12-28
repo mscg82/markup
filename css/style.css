@@ -231,8 +231,8 @@ html.tb-left header.vexp #sw{grid-column:1;grid-row:2;display:grid;grid-template
 html.tb-left header.vexp #sw button{width:28px;height:28px}
 html.tb-left header.vexp #pinBtn{grid-column:1;grid-row:3;display:inline-flex;width:60px;justify-self:center}
 html.tb-left header.vexp #wv{grid-column:2;grid-row:1;width:100%;box-sizing:border-box;min-height:36px}
-html.tb-left header.vexp .wslot{grid-column:2;grid-row:2;display:block;position:relative;height:252px}
-html.tb-left header.vexp #width{position:absolute;left:50%;top:50%;width:252px;height:30px;min-width:0;flex:none;margin:0;transform:translate(-50%,-50%) rotate(-90deg)}
+html.tb-left header.vexp .wslot{grid-column:2;grid-row:2/4;display:block;position:relative;height:296px}   /* palette 252 + gap 8 + pin button 36 */
+html.tb-left header.vexp #width{position:absolute;left:50%;top:50%;width:296px;height:30px;min-width:0;flex:none;margin:0;transform:translate(-50%,-50%) rotate(-90deg)}
 html.tb-left header.vexp #widthMenu{display:none}
 html.tb-left header.vexp #cp .cp-side{display:none}   /* the palette and the pin are under the button, not in the popup */
 html.tb-left header.vexp #cp .cp-pop.has-palette{flex-direction:column;align-items:stretch;width:220px}
