@@ -19,12 +19,12 @@ i18n.ready.then(()=>{          // wait until the locale strings are loaded
 const $=id=>document.getElementById(id);
 const cv=$('cv'),ctx=cv.getContext('2d'),stage=$('stage');
 let bg=null,bg0=null,L=null,lc=null,ops=[],redoStack=[],tool='pen',s=1,ox=0,oy=0,viewW=0,viewH=0,cur=null,panning=false;
-// Every tool that has a width remembers its own: the pen, each shape, the eraser and each stencil type (for a stencil
+// Every tool that has a width remembers its own: the pen, the brush, the airbrush, each shape, the eraser and each stencil type (for a stencil
 // the width is the side of its bounding box, hence the larger limit).
-const WKEYS=['pen','line','arrow','rect','circle','star','erase','stencil.x','stencil.circle','stencil.tri','stencil.square','stencil.char','stencil.char2'];   // two letter stencils (same drawing) with separate widths and colors
+const WKEYS=['pen','brush','airbrush','line','arrow','rect','circle','star','erase','stencil.x','stencil.circle','stencil.tri','stencil.square','stencil.char','stencil.char2'];   // two letter stencils (same drawing) with separate widths and colors
 const SHAPE_KEYS=['line','arrow','rect','circle','star'],STENCIL_KEYS=WKEYS.filter(k=>k.startsWith('stencil.'));
 const widths={},WMAX={};
-for(const k of WKEYS){widths[k]=k==='erase'?24:k.startsWith('stencil.')?40:6;WMAX[k]=k.startsWith('stencil.')?200:80}
+for(const k of WKEYS){widths[k]=k==='erase'?24:k==='brush'?16:k==='airbrush'||k.startsWith('stencil.')?40:6;WMAX[k]=k.startsWith('stencil.')?200:80}
 // Restore remembered widths from a saved object. w: {key:width} (current format); leg: the single widths of older
 // saves, {draw,erase,stencil}, which are applied to every tool of their group first, so that w can refine them.
 // Colors are remembered per tool in the same way (the eraser has none; the fill tool has its own).
@@ -179,9 +179,91 @@ function drawStencil(c,o,g=0){   // g > 0 widens the strokes by g px on each sid
   }
   c.restore();
 }
+// Freehand operations: a list of points `p`, drawn on the layer while the pointer moves.
+const isFreehand=o=>o.t==='pen'||o.t==='brush'||o.t==='airbrush'||o.t==='erase';
+// Brush and airbrush. The stroke is painted one segment at a time by strokeStep(), both while drawing and in a replay, with
+// random numbers that depend only on the seed stored in the operation (o.r): a replay gives exactly the same pixels.
+// Never change what a given operation produces: saved histories replay it.
+function strokeStart(c,o){   // paints the first point and returns the state that strokeStep() goes on from
+  let a=o.r|0;
+  const rnd=()=>{a=(a+0x6D2B79F5)|0;let x=Math.imul(a^(a>>>15),1|a);x=(x+Math.imul(x^(x>>>7),61|x))^x;return((x^(x>>>14))>>>0)/4294967296};   // mulberry32
+  const st={rnd,dist:0,carry:0},R=o.w/2,q=o.p[0];
+  if(o.t==='airbrush'){
+    st.dot=Math.min(1.3,Math.max(.5,o.w/50));                     // mean radius of a dot
+    st.rate=.25*o.w/(Math.PI*st.dot*st.dot);                      // dots per pixel of path: the same share of the area at any width
+    spray(c,o,st,q,q,Math.ceil(st.rate*R));
+    return st;
+  }
+  // Brush: bristles spread over a disc, each leaving its own track. The groups differ in thickness and, slightly, in shade.
+  const n=Math.round(Math.min(64,10+o.w*.8)),G=7,th=3*o.w/n,m=/^#(..)(..)(..)$/.exec(o.c||'#000000').slice(1).map(h=>parseInt(h,16));
+  st.groups=[];
+  for(let g=0;g<G;g++){
+    const k=(g*3%G/(G-1)-.5)*.28,to=k>0?255:0;                   // towards white or black
+    st.groups.push({w:th*(.55+.9*rnd()),c:'rgb('+m.map(v=>Math.round(v+(to-v)*Math.abs(k))).join()+')',b:[]});
+  }
+  for(let i=0;i<n;i++){
+    const g=st.groups[i%G],f=Math.sqrt((i+.5)/n),ang=i*2.39996+rnd()*.8,rad=f*Math.max(0,R-g.w/2);
+    // f: 0 centre, 1 rim. The outer bristles touch the paper later (the stroke starts narrow) and skip more often.
+    g.b.push({x:rad*Math.cos(ang),y:rad*Math.sin(ang),f,on:f<.6,left:f<.6?o.w*(2+6*rnd()):o.w*(f-.6)*1.6*rnd()});
+  }
+  // The first touch leaves an irregular blot (all there is after a tap), with the tips of the bristles over it.
+  const V=[];for(let i=0;i<9;i++){const r=R*(.58+.24*rnd()),g=i*Math.PI*2/9;V.push([q[0]+r*Math.cos(g),q[1]+r*Math.sin(g)])}
+  const mid=(u,v)=>[(u[0]+v[0])/2,(u[1]+v[1])/2];
+  c.save();c.fillStyle=o.c;c.beginPath();c.moveTo(...mid(V[8],V[0]));
+  for(let i=0;i<9;i++)c.quadraticCurveTo(...V[i],...mid(V[i],V[(i+1)%9]));
+  c.fill();
+  for(const g of st.groups){
+    c.fillStyle=g.c;c.beginPath();
+    for(const b of g.b)if(b.on){c.moveTo(q[0]+b.x+g.w/2,q[1]+b.y);c.arc(q[0]+b.x,q[1]+b.y,g.w/2,0,Math.PI*2)}
+    c.fill();
+  }
+  c.restore();
+  return st;
+}
+function strokeStep(c,o,st,p,q){   // paints the segment p-q
+  const dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy);
+  if(!len)return;
+  if(o.t==='airbrush'){
+    const k=st.carry+len*st.rate,n=Math.floor(k);st.carry=k-n;
+    spray(c,o,st,p,q,n);return;
+  }
+  const dry=Math.min(1,st.dist/(o.w*40));st.dist+=len;           // the paint runs low along the stroke: more and longer gaps
+  c.save();c.lineCap=c.lineJoin='round';
+  for(const g of st.groups){
+    c.strokeStyle=g.c;c.lineWidth=g.w;c.beginPath();
+    for(const b of g.b){
+      let at=0;
+      while(at<len){
+        const to=Math.min(len,at+b.left);
+        if(b.on&&to>at){
+          c.moveTo(p[0]+b.x+dx*at/len,p[1]+b.y+dy*at/len);c.lineTo(p[0]+b.x+dx*to/len,p[1]+b.y+dy*to/len);
+        }
+        b.left-=to-at;at=to;
+        if(b.left<=1e-6){
+          b.on=!b.on;
+          b.left=1+o.w*(b.on?(1+7*st.rnd())*(1.3-b.f)*(1-.5*dry):(.1+.9*st.rnd())*b.f*(.5+1.5*dry));
+        }
+      }
+    }
+    c.stroke();
+  }
+  c.restore();
+}
+function spray(c,o,st,p,q,n){   // n dots around the segment p-q, denser towards its middle line
+  if(!n)return;
+  c.save();c.fillStyle=o.c||'#000';c.beginPath();
+  for(let i=0;i<n;i++){
+    const k=st.rnd(),r=st.dot*(.55+.9*st.rnd()),ang=st.rnd()*Math.PI*2,d=Math.max(0,o.w/2-r)*Math.pow(st.rnd(),.75);
+    const x=p[0]+(q[0]-p[0])*k+d*Math.cos(ang),y=p[1]+(q[1]-p[1])*k+d*Math.sin(ang);
+    c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2);
+  }
+  c.fill();c.restore();
+}
+let liveStroke=null;   // state of the brush or airbrush stroke being drawn
 function drawOp(c,o){
   if(o.t==='fill'){applyFill(o);return}
   if(o.t==='stencil'){drawStencil(c,o);return}
+  if(o.t==='brush'||o.t==='airbrush'){const st=strokeStart(c,o);for(let i=1;i<o.p.length;i++)strokeStep(c,o,st,o.p[i-1],o.p[i]);return}
   c.save();c.lineCap=c.lineJoin='round';c.lineWidth=o.w;c.strokeStyle=o.c||'#000';
   if(o.t==='erase')c.globalCompositeOperation='destination-out';
   c.beginPath();
@@ -495,7 +577,7 @@ function render(){
   ctx.setTransform(d*s,0,0,d*s,d*ox,d*oy);
   ctx.imageSmoothingQuality='high';
   ctx.drawImage(bg,0,0);ctx.drawImage(L,0,0);
-  if(cur&&!(cur.t==='pen'||cur.t==='erase'))drawOp(ctx,cur);
+  if(cur&&!isFreehand(cur))drawOp(ctx,cur);
   if(pending)drawOp(ctx,pending);
   if(eraserPt&&tool==='erase'&&ptrs.size<2&&!tmp&&!panning&&!spaceDown){   // eraser footprint: what a touch here would clean
     const rr=widths.erase/2*s*d;
@@ -546,11 +628,10 @@ let eraserRaf=0;
 let tmp=null;                                       // active temporary mode: {id,mode,t0,x,y,moved,ly,ax,ay}
 let tapSeq={n:0,tEnd:0,x:0,y:0,type:'',tracked:[]}; // consecutive quick taps so far
 let press=null;                                     // the single press being watched to see if it is a quick tap
-const SHAPE_TOOLS=new Set(['line','arrow','rect','circle','star']);
+const SUB_GROUPS=['pens','shapes','stencils'];   // multi-tool buttons: #<group>Btn, #<group>Icon, #<group>List inside #<group>Menu
 function showToolButtons(active){                   // highlight one toolbar tool (null: none) without changing the tool
   document.querySelectorAll('button[data-t]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.t===active&&(active!=='stencil'||x.dataset.k===stencilKind))));
-  $('shapesBtn').setAttribute('aria-pressed',String(SHAPE_TOOLS.has(active)));
-  $('stencilsBtn').setAttribute('aria-pressed',String(active==='stencil'));
+  for(const g of SUB_GROUPS)$(g+'Btn').setAttribute('aria-pressed',String(!!$(g+'List').querySelector('[aria-pressed=true]')));
 }
 function undoTapOps(){                              // drop what the preceding quick taps did
   let removed=false;
@@ -604,6 +685,7 @@ function onDown(e){   // pointer down on the canvas, or on the spotlight box (si
   const letter=stencilKind==='char'||stencilKind==='char2';   // both letter stencils are drawn (and saved) as 'char'
   if(tool==='stencil')cur={t:'stencil',k:letter?'char':stencilKind,ch:letter?stencilChar:undefined,lt:stencilKind==='char2'?2:undefined,c,w,cx:p[0],cy:p[1]};   // follows the pointer, placed on release
   else if(tool==='pen'||tool==='erase'){cur={t:tool,c,w,p:[p]};drawOp(lc,cur);if(tool==='erase'){startEraseSt();eraseTouch(p,p)}}
+  else if(tool==='brush'||tool==='airbrush'){cur={t:tool,c,w,r:Math.floor(Math.random()*0x7fffffff),p:[p]};liveStroke=strokeStart(lc,cur)}
   else cur={t:tool,c,w,a:p,b:p};
   render();
 }
@@ -640,9 +722,10 @@ function onMove(e){
   const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
   for(const ev of (evs.length?evs:[e])){
     const p=toImg(ev);
-    if(cur.t==='pen'||cur.t==='erase'){
+    if(isFreehand(cur)){
       const prev=cur.p[cur.p.length-1];cur.p.push(p);
-      drawOp(lc,{...cur,p:[prev,p]});
+      if(cur.t==='brush'||cur.t==='airbrush')strokeStep(lc,cur,liveStroke,prev,p);
+      else drawOp(lc,{...cur,p:[prev,p]});
       if(cur.t==='erase'&&eraseSt.length)eraseTouch(prev,p);
     }else if(cur.t==='stencil'){cur.cx=p[0];cur.cy=p[1]}
     else cur.b=p;
@@ -680,7 +763,7 @@ function end(e){
     else{
       if(settings.murdoku&&o.t==='stencil'){const d=murdokuHits(o);if(d.length)o.d=d}   // Murdoku mode: what a newly placed X mark or Text 1 deletes, once it is placed
       ops.push(o);redoStack=[];
-      if(o.t==='pen'||o.t==='erase'){}else{if(o.d)wipeStencils(o.d);drawOp(lc,o)}
+      if(!isFreehand(o)){if(o.d)wipeStencils(o.d);drawOp(lc,o)}
       persist();
     }
     ui();render();
@@ -867,21 +950,20 @@ function leaveEraser(){
 }
 let lastEditBtn=null;
 // The sub-tool each multi-tool button selects on a click: the one whose icon it shows (null: none chosen yet).
-const lastSub={shapes:document.querySelector('#shapesList button[data-t="line"]'),stencils:null};
+const lastSub={pens:document.querySelector('#pensList button[data-t="pen"]'),shapes:document.querySelector('#shapesList button[data-t="line"]'),stencils:null};
 function selectToolButton(b){
   commitPending();
   tool=b.dataset.t;
   if(tool!=='erase'&&tool!=='pan')lastEditBtn=b;
   document.querySelectorAll('button[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b));
-  const isShape=!!b.closest('#shapesList'),isStencil=tool==='stencil';
-  $('shapesBtn').setAttribute('aria-pressed',String(isShape));
-  $('stencilsBtn').setAttribute('aria-pressed',String(isStencil));
-  if(isShape)lastSub.shapes=b;else if(isStencil)lastSub.stencils=b;
-  if(isShape){   // the Shapes button shows the icon of the chosen shape; close its menu
-    $('shapesIcon').innerHTML=b.querySelector('svg').outerHTML;
-    $('shapesList').hidden=true;$('shapesBtn').setAttribute('aria-expanded','false');
+  if(tool==='stencil')stencilKind=b.dataset.k;
+  for(const g of SUB_GROUPS){
+    const mine=!!b.closest('#'+g+'List');
+    $(g+'Btn').setAttribute('aria-pressed',String(mine));
+    if(!mine)continue;
+    lastSub[g]=b;$(g+'Icon').innerHTML=b.querySelector('svg').outerHTML;   // the button shows the icon of the chosen sub-tool; close its menu
+    $(g+'List').hidden=true;$(g+'Btn').setAttribute('aria-expanded','false');
   }
-  if(isStencil){stencilKind=b.dataset.k;$('stencilsIcon').innerHTML=b.querySelector('svg').outerHTML;$('stencilsList').hidden=true;$('stencilsBtn').setAttribute('aria-expanded','false')}
   loadToolColor();
   eraserPt=null;spotPt=null;syncWidth();setCursor();render();   // render: the eraser outline disappears when another tool is chosen
 }
@@ -890,7 +972,7 @@ document.querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>{
   else selectToolButton(b);
 });
 const ckey=()=>tool==='fill'?'fill':(tool==='erase'||tool==='pan')?null:wkey();   // which remembered color the current tool uses (null: none)
-const wkey=()=>tool==='stencil'?'stencil.'+stencilKind:(tool==='erase'||SHAPE_KEYS.includes(tool))?tool:'pen';   // which remembered width the current tool uses (fill and pan show the pen's)
+const wkey=()=>tool==='stencil'?'stencil.'+stencilKind:WKEYS.includes(tool)?tool:'pen';   // which remembered width the current tool uses (fill and pan show the pen's)
 function syncWidth(){
   const v=widths[wkey()],mx=WMAX[wkey()];
   $('width').max=$('widthL').max=mx;
@@ -1180,7 +1262,8 @@ function validOp(o){
   if(!o||typeof o!=='object'||!num(o.w)||typeof o.c!=='string')return false;
   if((o.t==='erase'||o.t==='stencil')&&o.d!==undefined&&!(Array.isArray(o.d)&&o.d.every(Number.isInteger)))return false;
   if(o.t==='stencil')return ['x','circle','tri','square','char'].includes(o.k)&&(o.lt===undefined||(o.lt===2&&o.k==='char'))&&num(o.cx)&&num(o.cy)&&o.w>0&&(o.k!=='char'||(typeof o.ch==='string'&&o.ch.length>=1&&o.ch.length<=4));
-  if(o.t==='pen'||o.t==='erase')return Array.isArray(o.p)&&o.p.length>0&&o.p.every(pt);
+  if((o.t==='brush'||o.t==='airbrush')&&!(Number.isInteger(o.r)&&HEX.test(o.c)&&o.w>0&&o.w<=WMAX[o.t]))return false;
+  if(isFreehand(o))return Array.isArray(o.p)&&o.p.length>0&&o.p.every(pt);
   if(o.t==='line'||o.t==='arrow'||o.t==='rect'||o.t==='circle'||o.t==='star')return pt(o.a)&&pt(o.b);
   return false;
 }
@@ -1420,11 +1503,11 @@ async function deleteSnapshot(id){
   $('importFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importStatus(f)};
 })();
 
-/* ---------- shapes and stencils menus ---------- */
+/* ---------- freehand, shapes and stencils menus ---------- */
 // Multi-tool buttons. While one of its sub-tools is in use, a click opens (or closes) the menu; otherwise a click
 // selects the last sub-tool again, and a long press opens the menu. With no sub-tool chosen yet a click opens the menu.
-function dropMenu(btnId,listId,menuId,group){
-  const btn=$(btnId),list=$(listId);
+function dropMenu(group){
+  const btn=$(group+'Btn'),list=$(group+'List');
   const items=()=>[...list.querySelectorAll('button')];
   function open(){
     list.hidden=false;placePopup(list,btn);
@@ -1439,7 +1522,7 @@ function dropMenu(btnId,listId,menuId,group){
     else selectToolButton(last);   // a letter stencil keeps its character: no dialog
   };
   longPress(btn,open);
-  addEventListener('pointerdown',e=>{if(!list.hidden&&!$(menuId).contains(e.target))close()});
+  addEventListener('pointerdown',e=>{if(!list.hidden&&!$(group+'Menu').contains(e.target))close()});
   list.addEventListener('keydown',e=>{
     const it=items(),i=it.indexOf(document.activeElement);
     if(e.key==='Escape'){close(true)}
@@ -1450,8 +1533,8 @@ function dropMenu(btnId,listId,menuId,group){
   });
   return close;
 }
-dropMenu('shapesBtn','shapesList','shapesMenu','shapes');
-const closeStencils=dropMenu('stencilsBtn','stencilsList','stencilsMenu','stencils');
+dropMenu('pens');dropMenu('shapes');
+const closeStencils=dropMenu('stencils');
 
 /* ---------- letter stencil dialog ---------- */
 const charDlg=$('charDlg');let charBtn=null;
@@ -1879,9 +1962,9 @@ function drawSpot(){
     c.lineWidth=2*d;c.strokeStyle='rgba(255,255,255,.9)';c.stroke();
     c.lineWidth=d;c.strokeStyle='rgba(0,0,0,.65)';c.stroke();
   }
-  if((cur&&!(cur.t==='pen'||cur.t==='erase'))||pending){   // shapes still being drawn or placed
+  if((cur&&!isFreehand(cur))||pending){   // shapes still being drawn or placed
     c.setTransform(kx,0,0,ky,-r.x*kx,-r.y*ky);
-    if(cur&&!(cur.t==='pen'||cur.t==='erase'))drawOp(c,cur);
+    if(cur&&!isFreehand(cur))drawOp(c,cur);
     if(pending)drawOp(c,pending);
   }
 }
