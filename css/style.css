@@ -50,7 +50,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;displa
 
 /* custom color picker */
 .cp{position:relative}
-.cp-btn{width:38px;height:36px;padding:4px}
+.cp-btn{position:relative;width:38px;height:36px;padding:4px}
 .cp-chip{display:block;width:100%;height:100%;border-radius:3px;border:1px solid rgba(255,255,255,.35)}
 .cp-pop{position:absolute;left:0;top:calc(100% + 6px);z-index:30;width:220px;background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:12px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .cp-pop[hidden]{display:none}
@@ -64,7 +64,10 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;displa
 .cp-prev{width:36px;height:34px;border-radius:6px;border:1px solid var(--line);flex:none}
 .cp-hex,dialog input[type=number],dialog input[type=text],dialog select{background:#394147;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-height:36px;font:inherit}
 .cp-hex{flex:1;min-width:0;font-family:ui-monospace,Menlo,Consolas,monospace}
-.cp-pick{flex:none;width:38px;height:36px;padding:0;justify-content:center}
+.cp-pick,.cp-pin{flex:none;width:38px;height:36px;padding:0;justify-content:center}
+.cp-badge{position:absolute;left:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;background:var(--acc);border:2px solid var(--bar);pointer-events:none}   /* the color is pinned */
+.cp-badge[hidden]{display:none}
+.cp-side .cp-pin{width:100%;margin-top:8px}
 
 /* color pick-up mode (pipette): a transparent layer over the stage takes every press, its message sits at the top left */
 #pickLayer{position:absolute;inset:0;z-index:26;touch-action:none;cursor:crosshair}
@@ -147,6 +150,8 @@ html:not(.i18n-ready) body{visibility:hidden}
 .cp-pop.has-palette{flex-direction:row;align-items:flex-start;gap:12px;width:auto}
 .cp-main{display:flex;flex-direction:column;gap:12px;width:200px}
 .cp-pop.has-palette .cp-sv{height:110px}
+#cp .cp-pop.has-palette .cp-main{align-self:stretch}   /* toolbar picker: the square grows to the height of the palette + pin column beside it */
+#cp .cp-pop.has-palette .cp-sv{flex:1 0 auto}
 .cp-swatches{display:grid;grid-template-columns:repeat(2,22px);gap:4px;align-content:start}
 .cp-swatches button{width:22px;height:22px;min-height:0;padding:0;border-radius:50%;border:2px solid var(--line)}
 .cp-swatches button[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
@@ -154,13 +159,13 @@ html:not(.i18n-ready) body{visibility:hidden}
 /* Toolbar color picker. On wide screens the palette circles are always visible next to it;
    on narrower screens they are folded into the picker popover (like in the new-image dialog). */
 @media (min-width:1041px){
-  html:not(.tb-left) #cp .cp-swatches{display:none}
+  html:not(.tb-left) #cp .cp-side{display:none}
   html:not(.tb-left) #cp .cp-pop.has-palette{flex-direction:column;align-items:stretch;width:220px}
   html:not(.tb-left) #cp .cp-pop.has-palette .cp-main{width:auto}
   html:not(.tb-left) #cp .cp-pop.has-palette .cp-sv{height:150px}
 }
 @media (max-width:1040px){
-  #sw{display:none}
+  #sw,#pinBtn{display:none}
 }
 
 /* floating "move" button shown next to a shape that has not been placed yet */
@@ -205,7 +210,7 @@ html.tb-left .g{flex:none;flex-direction:column;align-items:stretch;gap:4px}
 html.tb-left .gw{gap:4px}
 html.tb-left .row{gap:4px}
 html.tb-left .sep{display:block;height:6px;flex:none}
-html.tb-left #sw{display:none}
+html.tb-left #sw,html.tb-left #pinBtn{display:none}
 /* every row fills the width of the toolbar, its buttons sharing the space equally (the hamburger keeps its size) */
 html.tb-left .row,html.tb-left .gw{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}   /* equal columns */
 html.tb-left .row>*,html.tb-left .gw>*{min-width:0}
@@ -220,15 +225,16 @@ html.tb-left #mainMenu>button{width:auto}
    the square, the hue bar and the hex field) with the palette below it. Right: the number box above a vertical slider.
    When the height is not enough, "vexp" is removed and both fold into buttons ("wpop"), as before. */
 .wslot{display:contents}
-html.tb-left header.vexp .gw{display:grid;grid-auto-flow:row;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto;gap:8px 4px;align-items:start}
+html.tb-left header.vexp .gw{display:grid;grid-auto-flow:row;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto auto;gap:8px 4px;align-items:start}
 html.tb-left header.vexp #cp{grid-column:1;grid-row:1}
 html.tb-left header.vexp #sw{grid-column:1;grid-row:2;display:grid;grid-template-columns:repeat(2,28px);justify-content:center;gap:4px}
 html.tb-left header.vexp #sw button{width:28px;height:28px}
+html.tb-left header.vexp #pinBtn{grid-column:1;grid-row:3;display:inline-flex;width:60px;justify-self:center}
 html.tb-left header.vexp #wv{grid-column:2;grid-row:1;width:100%;box-sizing:border-box;min-height:36px}
-html.tb-left header.vexp .wslot{grid-column:2;grid-row:2;display:block;position:relative;height:252px}
-html.tb-left header.vexp #width{position:absolute;left:50%;top:50%;width:252px;height:30px;min-width:0;flex:none;margin:0;transform:translate(-50%,-50%) rotate(-90deg)}
+html.tb-left header.vexp .wslot{grid-column:2;grid-row:2/4;display:block;position:relative;height:296px}   /* palette 252 + gap 8 + pin button 36 */
+html.tb-left header.vexp #width{position:absolute;left:50%;top:50%;width:296px;height:30px;min-width:0;flex:none;margin:0;transform:translate(-50%,-50%) rotate(-90deg)}
 html.tb-left header.vexp #widthMenu{display:none}
-html.tb-left header.vexp #cp .cp-swatches{display:none}   /* the palette is under the button, not in the popup */
+html.tb-left header.vexp #cp .cp-side{display:none}   /* the palette and the pin are under the button, not in the popup */
 html.tb-left header.vexp #cp .cp-pop.has-palette{flex-direction:column;align-items:stretch;width:220px}
 html.tb-left header.vexp #cp .cp-pop.has-palette .cp-main{width:auto}
 html.tb-left header.vexp #cp .cp-pop.has-palette .cp-sv{height:150px}

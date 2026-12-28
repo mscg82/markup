@@ -44,6 +44,14 @@ function applyWidths(w,leg){
 }
 let fillMode='all';   // fill tool: 'all' = the fill can spread over the whole image, 'view' = only over the part that is visible when it is made
 function applyFillMode(m){if(m==='all'||m==='view')fillMode=m}   // missing in older saves: unchanged
+// Pinned color: while `pinned` is on every tool draws with `pinColor`, and the colors remembered per tool are left alone.
+let pinned=false,pinColor='#e63946';
+const toolColor=()=>pinned?pinColor:colors[curCKey];   // the color in use
+const pinPrefs=()=>({on:pinned,color:pinColor});
+function applyPin(p){   // missing in older saves: unchanged
+  if(!p||typeof p!=='object'||typeof p.on!=='boolean'||typeof p.color!=='string'||!HEX.test(p.color))return;
+  pinned=p.on;pinColor=p.color;
+}
 let lastSharp=1;   // sharpness used by the last Resize background (0 off, 1 normal, 2 strong); remembered with the pen widths
 let stencilKind='x',stencilChar='A',eraseSt=[];   // current stencil, its letter; stencils the running eraser stroke could still remove
 let viaSpot=false,spotId=null,spotPt=null;   // viaSpot: the pointer event being handled comes from the spotlight box; spotId: pointer drawing through it; spotPt: pointer position over it (its pixels) for the eraser footprint
@@ -72,7 +80,7 @@ function keepOnScreen(el){
   if(r.left+shift<m)shift=m-r.left;         // never past the left edge either
   el.style.left=shift+'px';
 }
-const APP_VERSION='v39';   // keep in step with CACHE in sw.js
+const APP_VERSION='v40';   // keep in step with CACHE in sw.js
 $('ver').textContent=t('app.version',{version:APP_VERSION});
 
 /* ---------- settings (persisted in localStorage) ---------- */
@@ -889,14 +897,14 @@ function syncWidth(){
 }
 function setWidth(v){widths[wkey()]=v;if(tool==='erase')render();if(pending&&tool!=='erase'&&tool!=='stencil'){pending.w=v;render()}syncWidth();savePrefs()}
 const PK='markup.prefs';
-function savePrefs(){try{localStorage.setItem(PK,JSON.stringify({color:$('color').value,colors,widths,sharp:lastSharp,fillMode}))}catch(e){}}
+function savePrefs(){try{localStorage.setItem(PK,JSON.stringify({color:$('color').value,colors,widths,sharp:lastSharp,fillMode,pin:pinPrefs()}))}catch(e){}}
 try{
   const p=JSON.parse(localStorage.getItem(PK)||'null');
   if(p){
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.draw,erase:p.erase,stencil:p.stencil});   // p.draw/erase/stencil: saved by older versions
     if(p.sharp===0||p.sharp===1||p.sharp===2)lastSharp=p.sharp;
-    applyFillMode(p.fillMode);
+    applyFillMode(p.fillMode);applyPin(p.pin);
   }
 }catch(e){}
 syncWidth();
@@ -924,11 +932,17 @@ PALETTE.forEach(c=>{
   b.onclick=()=>{colorChosen(c);savePrefs()};sw.appendChild(b);
 });
 function markSw(){const v=$('color').value.toLowerCase();picker.set(v);sw.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===v))}
-const picker=createColorPicker({mount:$('cp'),input:$('color'),palette:PALETTE,onPipette:startPick,onChange:(c,final)=>{colorChosen(c);if(final)savePrefs()}});
-function syncColor(){$('color').value=colors[curCKey];markSw()}   // show the remembered color of the current tool
+const pinBtn=$('pinBtn');pinBtn.innerHTML=PIN_ICON;   // shown where the palette is outside the popup; the popup has its own
+const picker=createColorPicker({mount:$('cp'),input:$('color'),palette:PALETTE,onPipette:startPick,onPin:togglePin,onChange:(c,final)=>{colorChosen(c);if(final)savePrefs()}});
+function syncColor(){$('color').value=toolColor();markSw();picker.setPinned(pinned);pinBtn.setAttribute('aria-pressed',String(pinned))}   // show the color in use: the pinned one, or the one remembered by the current tool
+function togglePin(){   // pin the color shown now, or go back to the color of the current tool (a shape not placed yet keeps its color)
+  if(!pinned)pinColor=toolColor();
+  pinned=!pinned;syncColor();savePrefs();
+}
+pinBtn.onclick=togglePin;
 function loadToolColor(){const k=ckey();if(k){curCKey=k;syncColor()}}   // a tool was chosen
-function colorChosen(c){   // the user picked a color: it belongs to the tool being used (the eraser gives way to the last drawing tool)
-  leaveEraser();$('color').value=c;colors[curCKey]=c;
+function colorChosen(c){   // the user picked a color: it belongs to the tool being used, or replaces the pinned one (the eraser gives way to the last drawing tool)
+  leaveEraser();$('color').value=c;if(pinned)pinColor=c;else colors[curCKey]=c;
   if(pending){pending.c=c;render()}markSw();
 }
 syncColor();
@@ -1146,7 +1160,7 @@ function buildStatus(){   // the application status; shared by Export status and
     format:'markup-status',version:2,exportedAt:new Date().toISOString(),
     background:bg0.toDataURL('image/jpeg',.88),   // the original background; the frames are in the operations
     operations:ops,
-    preferences:{color:$('color').value,colors:{...colors},widths:{...widths},fillMode}
+    preferences:{color:$('color').value,colors:{...colors},widths:{...widths},fillMode,pin:pinPrefs()}
   };
 }
 function exportStatus(name){
@@ -1188,7 +1202,7 @@ async function restoreStatus(st,okMsg){
     const p=st.preferences||{};
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
-    applyFillMode(p.fillMode);syncFill();
+    applyFillMode(p.fillMode);syncFill();applyPin(p.pin);
     syncWidth();syncColor();savePrefs();await persistBg();   // the JPEG is encoded off the main thread, still behind the overlay
   }finally{hideBusy()}
   ui();fit();msg(okMsg);
@@ -1254,7 +1268,7 @@ async function confirmSnapshot(){
   if(!n){const e=$('snapErr');e.textContent=t('snapdlg.error');e.hidden=false;return}
   $('snapOk').disabled=true;                                   // compressing is asynchronous: ignore a second click
   const entry={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:n,created:Date.now(),
-    ...await packSnapshot({operations:ops,preferences:{color:$('color').value,colors:{...colors},widths:{...widths},fillMode}})};   // packing copies the ops
+    ...await packSnapshot({operations:ops,preferences:{color:$('color').value,colors:{...colors},widths:{...widths},fillMode,pin:pinPrefs()}})};   // packing copies the ops
   snaps.push(entry);
   if(!saveSnaps()){snaps.pop();const e=$('snapErr');e.textContent=t('snapdlg.full');e.hidden=false;$('snapOk').disabled=false;return}   // quota exceeded: nothing was changed
   snapDlg.close();renderSnaps();msg(t('msg.snapSaved',{name:n}));
@@ -1277,7 +1291,7 @@ async function restoreSnapshot(id){
     const p=d.preferences||{};
     applyColors(p.colors,p.color);
     applyWidths(p.widths,{draw:p.drawWidth,erase:p.eraseWidth,stencil:p.stencilWidth});   // version 1 files have only drawWidth/eraseWidth
-    applyFillMode(p.fillMode);syncFill();
+    applyFillMode(p.fillMode);syncFill();applyPin(p.pin);
     syncWidth();syncColor();savePrefs();persist();ui();fit();showSize();msg(t('msg.snapRestored',{name:s.name}));
   }catch(e){msg(t('msg.badStatus'))}
 }
@@ -1484,7 +1498,7 @@ setDlg.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='IN
 // If the inline slider would end up shorter than MIN_INLINE_WIDTH, the width control collapses into
 // a button that opens a popup with a longer slider. Each pass starts from the inline layout and
 // measures it, so the result depends only on the available space (no flip-flopping).
-const MIN_INLINE_WIDTH=250;
+const MIN_INLINE_WIDTH=208;
 const widthBtn=$('widthBtn'),widthPop=$('widthPop');
 function closeWidthPop(focusBtn){
   widthPop.hidden=true;widthBtn.setAttribute('aria-expanded','false');if(focusBtn)widthBtn.focus();
