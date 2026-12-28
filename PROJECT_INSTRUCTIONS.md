@@ -321,13 +321,15 @@ Undo, Redo, undo-all and redo-all (async) call `replayBusy()`: `replayAsync(onSl
 (which shows `#busy` with `busy.replaying`) only when it has to pause, i.e. when the replay is not over after the first
 `UNDO_SLICE` (150 ms, owner's choice); a quick undo runs to the end in the same task without the overlay. Later slices are
 40 ms. Redo of a scale op whose result is not in `scaleCache` resamples it with `prepScale()` (worker)
-behind the overlay. Other `replay()` calls (Clear, and the fallbacks below) stay synchronous.
+behind the overlay. Other `replay()` calls (cancelled strokes, tap gestures, Clear) stay synchronous.
 
-`layerCopy` is a copy of the layer from before the last mark: `saveLayer()` makes it before any new mark is drawn, and
-`restoreLayer()` puts it back when `bg`, `ops.length` and the last op are the ones it was made with. Cancelled strokes
-(a pinch that starts), `undoTapOps()` and `replayBusy()` (so the undo of the last mark too) try it first and replay only when it
-returns false. New code that draws a mark on the layer must call `saveLayer()` first, and ops must not be changed once
-they are in the history.
+`layerCopies` holds up to `LAYER_MAX` (3) copies of the layer, each after the first `n` ops, and `replaySteps()` starts from
+the nearest good one (`nearestCopy()`), so undo, cancelled strokes (a pinch that starts) and `undoTapOps()` draw at most the
+few ops after it. `saveLayer()` makes a copy before every new mark and decides which old one to drop (copies 3 marks
+apart); a replay makes them again 1, 3 and 6 marks from the end (`LAYER_BACK`), so after an undo that went past the oldest
+copy (a full replay) the next ones are quick again. A copy is good while `bg` and its last op are the same objects: new
+code that draws a mark on the layer must call `saveLayer()` first, ops must not be changed once they are in the history,
+and the history may only grow and shrink at its end. Each copy takes 4 bytes per image pixel.
 
 ## Ideas not yet done
 

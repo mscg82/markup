@@ -504,8 +504,11 @@ function* replaySteps(){
   if(p>0&&from<p)bgCache={src:bg0,ops:ops.slice(0,p),bg:b};
   bg=b;
   if(L.width!==b.width||L.height!==b.height)newLayer(b.width,b.height);else lc.clearRect(0,0,L.width,L.height);
-  for(let i=p;i<ops.length;i++){
+  const near=nearestCopy();   // start from a copy of the layer when there is one (see saveLayer)
+  if(near)lc.drawImage(near.c,0,0);
+  for(let i=near?near.n:p;i<ops.length;i++){
     const o=ops[i];
+    if(i>p&&LAYER_BACK.includes(ops.length-i))saveLayer(i);
     if(isResizeOp(o)){if(o.t==='scale')yield {b:bg,o};applyResizeOp(o)}
     else{if(o.d)wipeStencils(o.d);drawOp(lc,o)}   // an op's d (erase, or a Murdoku X mark) lists the stencils it deleted; they go before it is drawn
     yield null;
@@ -538,29 +541,36 @@ async function replayAsync(onSlow){
 }
 // Undo and redo: replayAsync() with the overlay ('busy.replaying', no Cancel, late) only when the replay is slow.
 async function replayBusy(){
-  if(restoreLayer())return;
   let shown=false;
   try{await replayAsync(()=>{shown=true;showBusy(t('busy.replaying'),null,true)})}
   finally{if(shown)hideBusy()}
 }
-// Copy of the drawing layer as it was before the last mark. A cancelled stroke (a pinch that starts), the marks of a double or
-// triple tap and the undo of the last mark go back to it at once instead of replaying the history. The layer depends only on
-// the background and on the list of operations, so the copy can be used whenever both are the ones it was made with
-// (operations are never changed once in the history: comparing how many they are and the last one is enough).
-let layerCopy=null;   // {c:canvas, bg, n:ops.length, last:last operation}
-const layerCopyOk=()=>!!layerCopy&&layerCopy.bg===bg&&layerCopy.n===ops.length&&layerCopy.last===ops[ops.length-1];
-function saveLayer(){   // call it before drawing a new mark on the layer, while ops does not contain it yet
-  if(layerCopyOk())return;
-  const c=layerCopy?layerCopy.c:document.createElement('canvas');layerCopy=null;
+// Copies of the drawing layer as it was a few marks ago, so that a replay draws only the marks after the nearest copy: undo, a
+// cancelled stroke (a pinch that starts) and the marks of a double or triple tap. A copy holds the first n operations of the
+// history. The history grows and shrinks only at its end and its operations are never changed, so the copy is good while the
+// background and the n-th operation are the ones it was made with.
+// While drawing there is one copy before the last mark and two older ones, LAYER_STEP marks apart. A replay makes them again
+// at LAYER_BACK marks from the end, so when undo goes past the oldest copy the next undos are quick again.
+const LAYER_MAX=3,LAYER_STEP=3,LAYER_BACK=[1,3,6];
+let layerCopies=[];   // {c:canvas, bg, n, last:the n-th operation (undefined when n is 0)}
+const layerCopyOk=k=>k.bg===bg&&k.n<=ops.length&&k.last===ops[k.n-1];
+function saveLayer(n=ops.length){   // the layer must show exactly the first n operations; call it before drawing a new mark
+  layerCopies=layerCopies.filter(k=>k.bg===bg).sort((a,b)=>a.n-b.n);   // the copies of another background are released
+  if(layerCopies.some(k=>k.n===n&&layerCopyOk(k)))return;
+  let c=null;
+  if(layerCopies.length>=LAYER_MAX){   // reuse the canvas of a copy that is no longer good, or of the least useful one
+    let i=layerCopies.findIndex(k=>!layerCopyOk(k));
+    if(i<0){const m=layerCopies.length;i=layerCopies[m-1].n-layerCopies[m-2].n<LAYER_STEP?m-1:0}
+    c=layerCopies.splice(i,1)[0].c;
+  }else c=document.createElement('canvas');
   if(c.width!==L.width||c.height!==L.height){c.width=L.width;c.height=L.height}
   const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(L,0,0);
-  layerCopy={c,bg,n:ops.length,last:ops[ops.length-1]};
+  layerCopies.push({c,bg,n,last:ops[n-1]});
 }
-function restoreLayer(){   // false: there is no copy for the current history, a replay is needed
-  if(!layerCopyOk())return false;
-  crop=null;   // like a replay
-  lc.save();lc.globalCompositeOperation='copy';lc.drawImage(layerCopy.c,0,0);lc.restore();
-  return true;
+function nearestCopy(){   // the good copy with most operations, or null
+  let r=null;
+  for(const k of layerCopies)if(layerCopyOk(k)&&(!r||k.n>r.n))r=k;
+  return r;
 }
 // A stencil removed by the eraser is listed (by its index in the history) in the "d" field of the erase operation
 // that touched it, so removing, undoing and redoing it are one history step. At that point of the history the
@@ -659,7 +669,7 @@ function undoTapOps(){                              // drop what the preceding q
     if(ops[ops.length-1]===k.op){ops.pop();redoStack=k.redo;removed=true}
   }
   tapSeq.tracked=[];
-  if(removed){if(!restoreLayer())replay();persist();ui();render()}
+  if(removed){replay();persist();ui();render()}
 }
 function startTemp(e,mode){
   undoTapOps();
@@ -819,7 +829,7 @@ function murdokuHits(o){
 function cancelCur(){   // only freehand strokes are on the layer before they end
   if(!cur)return;
   const o=cur;cur=null;eraseSt=[];
-  if(isFreehand(o)&&!restoreLayer())replay();
+  if(isFreehand(o))replay();
   render();
 }
 // Eraser vs stencils: a stencil is removed as soon as the eraser touches its bounding box.
@@ -1113,7 +1123,7 @@ $('redo').onclick=async()=>{
   if(isResizeOp(o)){
     if(o.t==='scale'&&!scaleCached(bg,o)){showBusy(t('busy.replaying'),null,true);try{await prepScale(bg,o)}finally{hideBusy()}}   // resampled in the worker
     applyResizeOp(o);syncBgCache();persist();ui();fit();
-  }else{if(o.d)await replayBusy();else drawOp(lc,o);persist();ui();render()}
+  }else{if(o.d)await replayBusy();else{saveLayer(ops.length-1);drawOp(lc,o)}persist();ui();render()}
 };
 // Long press: jump to the very first (Undo) or the very last (Redo) step of the history.
 async function undoAll(){commitPending();if(!ops.length)return;redoStack.push(...ops.reverse());ops=[];await replayBusy();persist();ui();fit()}   // reversed, so Redo gives the steps back in order
