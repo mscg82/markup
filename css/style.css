@@ -150,6 +150,8 @@ html:not(.i18n-ready) body{visibility:hidden}
 .cp-pop.has-palette{flex-direction:row;align-items:flex-start;gap:12px;width:auto}
 .cp-main{display:flex;flex-direction:column;gap:12px;width:200px}
 .cp-pop.has-palette .cp-sv{height:110px}
+#cp .cp-pop.has-palette .cp-main{align-self:stretch}   /* toolbar picker: the square grows to the height of the palette + pin column beside it */
+#cp .cp-pop.has-palette .cp-sv{flex:1 0 auto}
 .cp-swatches{display:grid;grid-template-columns:repeat(2,22px);gap:4px;align-content:start}
 .cp-swatches button{width:22px;height:22px;min-height:0;padding:0;border-radius:50%;border:2px solid var(--line)}
 .cp-swatches button[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}

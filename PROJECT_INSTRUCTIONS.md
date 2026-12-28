@@ -221,6 +221,8 @@ ops/preferences and replays. Entries in older formats are dropped at load.
 - Two buttons, one visible at a time: `.cp-pin` inside the popup, below the palette (`createColorPicker({onPin})`,
   toolbar picker only: owner's choice), and `#pinBtn` in the toolbar where the palette `#sw` is outside the popup. Both use
   `PIN_ICON` (icon approved by the owner). The badge is `.cp-badge` on the color button, shown by `picker.setPinned()`.
+- Where the popup shows the palette, the toolbar picker's square (`.cp-sv`) stretches to the height of the palette + pin
+  column; elsewhere, and in the dialog pickers, its height is fixed.
 - `MIN_INLINE_WIDTH` is 208 (it was 250) to make room for `#pinBtn` without moving the window width (1269 px) from which
   the inline slider is shown in a one-row toolbar.
 
