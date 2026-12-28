@@ -86,6 +86,8 @@
   "picker.hue": "Tonalità",
   "picker.hex": "Colore esadecimale",
   "picker.pipette": "Preleva un colore dall'immagine",
+  "picker.pin.label": "Fissa colore",
+  "picker.pin.title": "Fissa colore – tutti gli strumenti usano questo colore finché non lo rilasci",
   "pick.hint": "Fai clic o tocca un punto dell'immagine per prelevarne il colore.",
   "msg.nothingToClear": "Non c'è nulla da cancellare.",
   "msg.cleared": "Disegno cancellato.",
