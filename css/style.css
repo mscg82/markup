@@ -103,23 +103,15 @@ label.dlg-label{display:block}
 .name-row input{flex:1;min-width:0;color:var(--ink);font-size:14px}
 .dlg-ext{color:var(--mute)}
 
-/* shapes and stencils menus */
-#shapesBtn{position:relative}
-#stencilsBtn{position:relative}
-#shapesBtn::after{content:'';position:absolute;right:3px;bottom:3px;width:0;height:0;border-left:6px solid transparent;border-bottom:6px solid currentColor;opacity:.75}
-#stencilsBtn::after{content:'';position:absolute;right:3px;bottom:3px;width:0;height:0;border-left:6px solid transparent;border-bottom:6px solid currentColor;opacity:.75}
-#shapesIcon{display:inline-flex}
-#stencilsIcon{display:inline-flex}
-#shapesList{position:absolute;left:0;top:calc(100% + 4px);z-index:20;min-width:150px;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 18px rgba(0,0,0,.45)}
-#stencilsList{position:absolute;left:0;top:calc(100% + 4px);z-index:20;min-width:150px;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 18px rgba(0,0,0,.45)}
-#shapesList[hidden]{display:none}
-#stencilsList[hidden]{display:none}
-#shapesList button{width:100%;gap:10px;justify-content:flex-start;text-align:left;background:transparent;border-color:transparent}
-#stencilsList button{width:100%;gap:10px;justify-content:flex-start;text-align:left;background:transparent;border-color:transparent}
-#shapesList button:hover{background:#445057}
-#stencilsList button:hover{background:#445057}
-#shapesList button[aria-pressed=true]{background:var(--acc);color:#1b1b1b;border-color:var(--acc)}
-#stencilsList button[aria-pressed=true]{background:var(--acc);color:#1b1b1b;border-color:var(--acc)}
+/* freehand, shapes and stencils menus */
+#pensBtn,#shapesBtn,#stencilsBtn{position:relative}
+#pensBtn::after,#shapesBtn::after,#stencilsBtn::after{content:'';position:absolute;right:3px;bottom:3px;width:0;height:0;border-left:6px solid transparent;border-bottom:6px solid currentColor;opacity:.75}
+#pensIcon,#shapesIcon,#stencilsIcon{display:inline-flex}
+#pensList,#shapesList,#stencilsList{position:absolute;left:0;top:calc(100% + 4px);z-index:20;min-width:150px;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+#pensList[hidden],#shapesList[hidden],#stencilsList[hidden]{display:none}
+#pensList button,#shapesList button,#stencilsList button{width:100%;gap:10px;justify-content:flex-start;text-align:left;background:transparent;border-color:transparent}
+#pensList button:hover,#shapesList button:hover,#stencilsList button:hover{background:#445057}
+#pensList button[aria-pressed=true],#shapesList button[aria-pressed=true],#stencilsList button[aria-pressed=true]{background:var(--acc);color:#1b1b1b;border-color:var(--acc)}
 
 /* avoid a flash of empty labels while the locale file loads */
 html:not(.i18n-ready) body{visibility:hidden}
@@ -238,7 +230,7 @@ html.tb-left header.vexp #cp .cp-side{display:none}   /* the palette and the pin
 html.tb-left header.vexp #cp .cp-pop.has-palette{flex-direction:column;align-items:stretch;width:220px}
 html.tb-left header.vexp #cp .cp-pop.has-palette .cp-main{width:auto}
 html.tb-left header.vexp #cp .cp-pop.has-palette .cp-sv{height:150px}
-html.tb-left #menuList,html.tb-left #shapesList,html.tb-left #stencilsList,html.tb-left #widthPop{position:fixed;right:auto;max-height:calc(100vh - 12px);overflow-y:auto}
+html.tb-left #menuList,html.tb-left #pensList,html.tb-left #shapesList,html.tb-left #stencilsList,html.tb-left #widthPop{position:fixed;right:auto;max-height:calc(100vh - 12px);overflow-y:auto}
 
 /* snapshots submenu */
 #snapPop{position:fixed;z-index:30;min-width:170px;max-width:calc(100vw - 12px);box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;background:var(--bar);border:1px solid var(--line);border-radius:8px;padding:4px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 18px rgba(0,0,0,.45)}
@@ -252,9 +244,9 @@ html.tb-left #menuList,html.tb-left #shapesList,html.tb-left #stencilsList,html.
 #snapInput{width:100%;box-sizing:border-box}
 #miSnapList span:first-child{white-space:nowrap}
 
-#undo,#redo,#fillBtn{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;background-image:linear-gradient(var(--acc),var(--acc));background-repeat:no-repeat;background-size:0% 100%}
-#undo.holding,#redo.holding,#fillBtn.holding{background-size:100% 100%;transition:background-size .6s linear;color:#1b1b1b}
-#fillBtn[aria-pressed=true]{background-image:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55))}   /* the button is already yellow when the tool is active */
+#undo,#redo,#fillBtn,#pensBtn,#shapesBtn,#stencilsBtn{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation;background-image:linear-gradient(var(--acc),var(--acc));background-repeat:no-repeat;background-size:0% 100%}
+#undo.holding,#redo.holding,#fillBtn.holding,#pensBtn.holding,#shapesBtn.holding,#stencilsBtn.holding{background-size:100% 100%;transition:background-size .6s linear;color:#1b1b1b}
+#fillBtn[aria-pressed=true],#pensBtn[aria-pressed=true],#shapesBtn[aria-pressed=true],#stencilsBtn[aria-pressed=true]{background-image:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.55))}   /* the button is already yellow when the tool is active */
 
 /* typed line width */
 .wnum{width:3.4em;flex:none;text-align:center;background:#394147;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:0 4px;min-height:36px;font:inherit;font-variant-numeric:tabular-nums}

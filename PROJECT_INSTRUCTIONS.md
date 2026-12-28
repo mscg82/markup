@@ -103,7 +103,7 @@ repository's pull request list.
 - The background is an unmodifiable canvas (downscaled to max 2400 px). Drawing goes on a separate transparent layer
   canvas.
 - History = list of vector operations
-  `{t: pen|line|arrow|rect|circle|star|erase|fill|frame|scale|crop|stencil, c, w, points...}`. Undo pops the last op and
+  `{t: pen|brush|airbrush|line|arrow|rect|circle|star|erase|fill|frame|scale|crop|stencil, c, w, points...}`. Undo pops the last op and
   replays the rest. The eraser is an op using `destination-out` on the drawing layer only. A fill is stored as seed +
   tolerance and recomputed on replay.
 - Zoom/pan = scale + offset (s, ox, oy) applied at render time. Pointer events for mouse/touch/pen; two-finger pinch
@@ -186,6 +186,26 @@ ops/preferences and replays. Entries in older formats are dropped at load.
       live Letter 2 with the same `ch` anywhere.
     - Letter 2 and other stencils: no side effects.
 
+### Multi-tool buttons (Freehand, Shapes, Stencils)
+
+- `SUB_GROUPS` lists the groups (`pens`, `shapes`, `stencils`); the elements are `#<group>Btn`, `#<group>Icon`,
+  `#<group>List` and `#<group>Menu`. `dropMenu(group)` drives each of them. A click opens the menu only when a sub-tool of the group is in use
+  or none was ever chosen; otherwise it selects `lastSub[group]`. A long press (`longPress()`, 600 ms) always opens the
+  menu. A click with the menu open closes it.
+- `lastSub` is set by `selectToolButton()`. `lastSub.pens` starts as the pencil and `lastSub.shapes` as the line, whose icons the buttons show;
+  `lastSub.stencils` starts as null. It is not saved, so a reload starts again from there.
+- Selecting a letter stencil this way reuses `stencilChar` without the dialog; the menu item still asks.
+
+### Brush and airbrush
+
+- Ops `{t:'brush'|'airbrush',c,w,r,p}`: like `pen`, plus `r`, the integer seed of the stroke's random numbers.
+  `strokeStart()` paints the first point and returns the state, `strokeStep()` paints one segment. Live drawing (state in
+  `liveStroke`) and `drawOp()` make the same calls, so a replay gives the same pixels. **Never change what a given op
+  produces** (order of the `rnd()` calls included), because saved histories replay it.
+- Everything depends on the distance travelled, not on time: no timers, and a still airbrush adds nothing.
+- All the paint is opaque, so the joints between segments do not show. The brush shades stay close to the chosen color.
+- `isFreehand(o)` = the ops drawn on the layer while the pointer moves (pen, brush, airbrush, erase).
+
 ### Fill modes
 
 - `fillMode` is 'all' (whole image) or 'view' (visible area only); a long press on `#fillBtn` calls `toggleFillMode()`,
@@ -199,7 +219,7 @@ ops/preferences and replays. Entries in older formats are dropped at load.
 
 ### Per-tool widths and colors
 
-- `widths[key]` with `WKEYS` = pen, line, arrow, rect, circle, star, erase, stencil.x, stencil.circle, stencil.tri,
+- `widths[key]` with `WKEYS` = pen, brush, airbrush, line, arrow, rect, circle, star, erase, stencil.x, stencil.circle, stencil.tri,
   stencil.square, stencil.char, stencil.char2 (`wkey()` gives the current tool's key; `WMAX` 200 for stencils, 80
   otherwise). `colors[key]` for `CKEYS` = WKEYS without erase, plus fill; `ckey()` gives the current tool's color key
   (null for erase/pan); `curCKey` is the tool the color controls edit; `loadToolColor()` runs when a tool is chosen,
@@ -302,6 +322,14 @@ Undo, Redo, undo-all and redo-all (async) call `replayBusy()`: `replayAsync(onSl
 `UNDO_SLICE` (150 ms, owner's choice); a quick undo runs to the end in the same task without the overlay. Later slices are
 40 ms. Redo of a scale op whose result is not in `scaleCache` resamples it with `prepScale()` (worker)
 behind the overlay. Other `replay()` calls (cancelled strokes, tap gestures, Clear) stay synchronous.
+
+`layerCopies` holds up to `LAYER_MAX` (3) copies of the layer, each after the first `n` ops, and `replaySteps()` starts from
+the nearest good one (`nearestCopy()`), so undo, cancelled strokes (a pinch that starts) and `undoTapOps()` draw at most the
+few ops after it. `saveLayer()` makes a copy before every new mark and decides which old one to drop (copies 3 marks
+apart); a replay makes them again 1, 3 and 6 marks from the end (`LAYER_BACK`), so after an undo that went past the oldest
+copy (a full replay) the next ones are quick again. A copy is good while `bg` and its last op are the same objects: new
+code that draws a mark on the layer must call `saveLayer()` first, ops must not be changed once they are in the history,
+and the history may only grow and shrink at its end. Each copy takes 4 bytes per image pixel.
 
 ## Ideas not yet done
 
