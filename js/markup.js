@@ -352,7 +352,7 @@ function commitFill(f){
   const x=Math.floor(f.p[0]),y=Math.floor(f.p[1]);
   if(x<0||y<0||x>=bg.width||y>=bg.height)return;
   const o={t:'fill',c:f.c,x,y,tol:FILL_TOL};if(f.v)o.v=f.v;
-  applyFill(o);ops.push(o);redoStack=[];persist();ui();render();
+  saveLayer();applyFill(o);ops.push(o);redoStack=[];persist();ui();render();
 }
 // bg0 is the background as loaded or created; bg is what is shown: bg0 enlarged by the "frame" operations of the
 // history (Resize frame). The drawing layer L always has the size of bg. Coordinates of an operation are
@@ -538,9 +538,29 @@ async function replayAsync(onSlow){
 }
 // Undo and redo: replayAsync() with the overlay ('busy.replaying', no Cancel, late) only when the replay is slow.
 async function replayBusy(){
+  if(restoreLayer())return;
   let shown=false;
   try{await replayAsync(()=>{shown=true;showBusy(t('busy.replaying'),null,true)})}
   finally{if(shown)hideBusy()}
+}
+// Copy of the drawing layer as it was before the last mark. A cancelled stroke (a pinch that starts), the marks of a double or
+// triple tap and the undo of the last mark go back to it at once instead of replaying the history. The layer depends only on
+// the background and on the list of operations, so the copy can be used whenever both are the ones it was made with
+// (operations are never changed once in the history: comparing how many they are and the last one is enough).
+let layerCopy=null;   // {c:canvas, bg, n:ops.length, last:last operation}
+const layerCopyOk=()=>!!layerCopy&&layerCopy.bg===bg&&layerCopy.n===ops.length&&layerCopy.last===ops[ops.length-1];
+function saveLayer(){   // call it before drawing a new mark on the layer, while ops does not contain it yet
+  if(layerCopyOk())return;
+  const c=layerCopy?layerCopy.c:document.createElement('canvas');layerCopy=null;
+  if(c.width!==L.width||c.height!==L.height){c.width=L.width;c.height=L.height}
+  const x=c.getContext('2d');x.globalCompositeOperation='copy';x.drawImage(L,0,0);
+  layerCopy={c,bg,n:ops.length,last:ops[ops.length-1]};
+}
+function restoreLayer(){   // false: there is no copy for the current history, a replay is needed
+  if(!layerCopyOk())return false;
+  crop=null;   // like a replay
+  lc.save();lc.globalCompositeOperation='copy';lc.drawImage(layerCopy.c,0,0);lc.restore();
+  return true;
 }
 // A stencil removed by the eraser is listed (by its index in the history) in the "d" field of the erase operation
 // that touched it, so removing, undoing and redoing it are one history step. At that point of the history the
@@ -639,7 +659,7 @@ function undoTapOps(){                              // drop what the preceding q
     if(ops[ops.length-1]===k.op){ops.pop();redoStack=k.redo;removed=true}
   }
   tapSeq.tracked=[];
-  if(removed){replay();persist();ui();render()}
+  if(removed){if(!restoreLayer())replay();persist();ui();render()}
 }
 function startTemp(e,mode){
   undoTapOps();
@@ -682,6 +702,7 @@ function onDown(e){   // pointer down on the canvas, or on the spotlight box (si
   if(pending){tapTrack={id:e.pointerId,sx:e.clientX,sy:e.clientY,p0:toImg(e)};return}   // a tap places the pending shape; a drag places it and starts a new one
   if(tool==='erase')viaSpot?spotEraserAt(e):eraserPt=local(e);
   const p=toImg(e),w=widths[wkey()],c=$('color').value;
+  if(isFreehand({t:tool}))saveLayer();   // these draw on the layer from now on
   const letter=stencilKind==='char'||stencilKind==='char2';   // both letter stencils are drawn (and saved) as 'char'
   if(tool==='stencil')cur={t:'stencil',k:letter?'char':stencilKind,ch:letter?stencilChar:undefined,lt:stencilKind==='char2'?2:undefined,c,w,cx:p[0],cy:p[1]};   // follows the pointer, placed on release
   else if(tool==='pen'||tool==='erase'){cur={t:tool,c,w,p:[p]};drawOp(lc,cur);if(tool==='erase'){startEraseSt();eraseTouch(p,p)}}
@@ -758,12 +779,12 @@ function end(e){
   if(cur&&e.type==='pointerup'){
     const o=cur;cur=null;eraseSt=[];
     const degenerate=!o.p&&o.a&&o.a[0]===o.b[0]&&o.a[1]===o.b[1];   // a shape with no length (stencils have no end point)
-    if(degenerate)replay();
+    if(degenerate){}   // nothing to keep, and nothing was drawn on the layer
     else if(MOVABLE.has(o.t))setPending(o);   // rectangle/circle/star: wait for the user to place it
     else{
       if(settings.murdoku&&o.t==='stencil'){const d=murdokuHits(o);if(d.length)o.d=d}   // Murdoku mode: what a newly placed X mark or Text 1 deletes, once it is placed
+      if(!isFreehand(o)){saveLayer();if(o.d)wipeStencils(o.d);drawOp(lc,o)}
       ops.push(o);redoStack=[];
-      if(!isFreehand(o)){if(o.d)wipeStencils(o.d);drawOp(lc,o)}
       persist();
     }
     ui();render();
@@ -795,7 +816,12 @@ function murdokuHits(o){
   });
   return hits;
 }
-function cancelCur(){if(cur){cur=null;eraseSt=[];replay();render()}}
+function cancelCur(){   // only freehand strokes are on the layer before they end
+  if(!cur)return;
+  const o=cur;cur=null;eraseSt=[];
+  if(isFreehand(o)&&!restoreLayer())replay();
+  render();
+}
 // Eraser vs stencils: a stencil is removed as soon as the eraser touches its bounding box.
 function startEraseSt(){
   eraseSt=[];const dead=deadStencils();
@@ -827,7 +853,7 @@ function setPending(o){
 function commitPending(){
   if(!pending)return;
   const o=pending;pending=null;
-  drawOp(lc,o);ops.push(o);redoStack=[];persist();ui();render();
+  saveLayer();drawOp(lc,o);ops.push(o);redoStack=[];persist();ui();render();
 }
 function discardPending(){if(pending){pending=null;tapTrack=null;ui();render()}}
 function shapeBox(o){                    // bounding box in image coordinates, stroke included

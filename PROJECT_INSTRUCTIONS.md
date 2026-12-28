@@ -321,7 +321,13 @@ Undo, Redo, undo-all and redo-all (async) call `replayBusy()`: `replayAsync(onSl
 (which shows `#busy` with `busy.replaying`) only when it has to pause, i.e. when the replay is not over after the first
 `UNDO_SLICE` (150 ms, owner's choice); a quick undo runs to the end in the same task without the overlay. Later slices are
 40 ms. Redo of a scale op whose result is not in `scaleCache` resamples it with `prepScale()` (worker)
-behind the overlay. Other `replay()` calls (cancelled strokes, tap gestures, Clear) stay synchronous.
+behind the overlay. Other `replay()` calls (Clear, and the fallbacks below) stay synchronous.
+
+`layerCopy` is a copy of the layer from before the last mark: `saveLayer()` makes it before any new mark is drawn, and
+`restoreLayer()` puts it back when `bg`, `ops.length` and the last op are the ones it was made with. Cancelled strokes
+(a pinch that starts), `undoTapOps()` and `replayBusy()` (so the undo of the last mark too) try it first and replay only when it
+returns false. New code that draws a mark on the layer must call `saveLayer()` first, and ops must not be changed once
+they are in the history.
 
 ## Ideas not yet done
 
