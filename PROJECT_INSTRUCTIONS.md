@@ -245,7 +245,7 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   (`header.scrollHeight <= clientHeight`). In `vexp` the `.gw` group is a 2-column grid: left the color button `#cp`
   (its popup keeps square/hue/hex only; the palette inside it is hidden) with the quick palette `#sw` below it (2
   columns of 28 px circles) and `#pinBtn`; right `#wv` above the width slider `#width` (inside `.wslot`), rotated -90deg (a transform,
-  which works in old Chrome, unlike vertical range inputs) and as tall as the palette. If it does not fit, `vexp` is
+  which works in old Chrome, unlike vertical range inputs) and as tall as the palette plus `#pinBtn` (296 px, fixed in the CSS). If it does not fit, `vexp` is
   removed and `wpop` added (buttons with popups). Top toolbar: unchanged (`wpop` only when the inline slider is shorter
   than `MIN_INLINE_WIDTH`).
 - `layoutWidth()` returns at once while `#wv` or `#wvPop` has the focus (the on-screen keyboard shrinks the window and
