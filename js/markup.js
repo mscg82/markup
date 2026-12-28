@@ -866,6 +866,8 @@ function leaveEraser(){
   selectToolButton(lastEditBtn||document.querySelector('button[data-t="pen"]'));
 }
 let lastEditBtn=null;
+// The sub-tool each multi-tool button selects on a click: the one whose icon it shows (null: none chosen yet).
+const lastSub={shapes:document.querySelector('#shapesList button[data-t="line"]'),stencils:null};
 function selectToolButton(b){
   commitPending();
   tool=b.dataset.t;
@@ -874,6 +876,7 @@ function selectToolButton(b){
   const isShape=!!b.closest('#shapesList'),isStencil=tool==='stencil';
   $('shapesBtn').setAttribute('aria-pressed',String(isShape));
   $('stencilsBtn').setAttribute('aria-pressed',String(isStencil));
+  if(isShape)lastSub.shapes=b;else if(isStencil)lastSub.stencils=b;
   if(isShape){   // the Shapes button shows the icon of the chosen shape; close its menu
     $('shapesIcon').innerHTML=b.querySelector('svg').outerHTML;
     $('shapesList').hidden=true;$('shapesBtn').setAttribute('aria-expanded','false');
@@ -1418,18 +1421,24 @@ async function deleteSnapshot(id){
 })();
 
 /* ---------- shapes and stencils menus ---------- */
-function dropMenu(btnId,listId,menuId){
+// Multi-tool buttons. While one of its sub-tools is in use, a click opens (or closes) the menu; otherwise a click
+// selects the last sub-tool again, and a long press opens the menu. With no sub-tool chosen yet a click opens the menu.
+function dropMenu(btnId,listId,menuId,group){
   const btn=$(btnId),list=$(listId);
   const items=()=>[...list.querySelectorAll('button')];
   function open(){
     list.hidden=false;placePopup(list,btn);
     btn.setAttribute('aria-expanded','true');
+    (lastSub[group]||items()[0]).focus();
   }
   function close(focusBtn){list.hidden=true;btn.setAttribute('aria-expanded','false');if(focusBtn)btn.focus()}
   btn.onclick=()=>{
-    if(!list.hidden){close();return}
-    open();(items().find(b=>b.getAttribute('aria-pressed')==='true')||items()[0]).focus();
+    const last=lastSub[group];
+    if(!list.hidden)close();
+    else if(!last||last.dataset.t===tool)open();
+    else selectToolButton(last);   // a letter stencil keeps its character: no dialog
   };
+  longPress(btn,open);
   addEventListener('pointerdown',e=>{if(!list.hidden&&!$(menuId).contains(e.target))close()});
   list.addEventListener('keydown',e=>{
     const it=items(),i=it.indexOf(document.activeElement);
@@ -1441,8 +1450,8 @@ function dropMenu(btnId,listId,menuId){
   });
   return close;
 }
-dropMenu('shapesBtn','shapesList','shapesMenu');
-const closeStencils=dropMenu('stencilsBtn','stencilsList','stencilsMenu');
+dropMenu('shapesBtn','shapesList','shapesMenu','shapes');
+const closeStencils=dropMenu('stencilsBtn','stencilsList','stencilsMenu','stencils');
 
 /* ---------- letter stencil dialog ---------- */
 const charDlg=$('charDlg');let charBtn=null;

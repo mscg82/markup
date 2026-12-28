@@ -186,6 +186,15 @@ ops/preferences and replays. Entries in older formats are dropped at load.
       live Letter 2 with the same `ch` anywhere.
     - Letter 2 and other stencils: no side effects.
 
+### Multi-tool buttons (Shapes, Stencils)
+
+- `dropMenu(btnId,listId,menuId,group)` drives both. A click opens the menu only when a sub-tool of the group is in use
+  or none was ever chosen; otherwise it selects `lastSub[group]`. A long press (`longPress()`, 600 ms) always opens the
+  menu. A click with the menu open closes it.
+- `lastSub` is set by `selectToolButton()`. `lastSub.shapes` starts as the line, whose icon the button shows;
+  `lastSub.stencils` starts as null. It is not saved, so a reload starts again from there.
+- Selecting a letter stencil this way reuses `stencilChar` without the dialog; the menu item still asks.
+
 ### Fill modes
 
 - `fillMode` is 'all' (whole image) or 'view' (visible area only); a long press on `#fillBtn` calls `toggleFillMode()`,
