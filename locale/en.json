@@ -86,6 +86,8 @@
   "picker.hue": "Hue",
   "picker.hex": "Hex color",
   "picker.pipette": "Pick a color from the image",
+  "picker.pin.label": "Pin color",
+  "picker.pin.title": "Pin color – every tool uses this color until you unpin it",
   "pick.hint": "Click or touch the image to pick up a color.",
   "msg.nothingToClear": "Nothing to clear.",
   "msg.cleared": "Drawing cleared.",

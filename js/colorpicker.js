@@ -19,7 +19,7 @@
    Draws its own UI so it looks the same in every browser.
    Its labels come from the global t() function (see js/i18n.js).
 
-   createColorPicker({mount, input, onChange, inline, palette, fixed, onPipette}) -> {set, close}
+   createColorPicker({mount, input, onChange, inline, palette, fixed, onPipette, onPin}) -> {set, setPinned, close}
    - mount:    element the picker builds its UI into
    - input:    element whose .value holds the current "#rrggbb" color
    - onChange: called as onChange(hex, final) when the USER changes the color
@@ -32,21 +32,25 @@
                so it is not clipped inside scrolling containers such as dialogs
    - onPipette: optional; adds a pipette button beside the hex field. A click closes the popover and calls it
                (the caller picks the color and hands it back through set())
+   - onPin:    optional (needs palette); adds a pin button below the palette circles. A click only calls it: the caller
+               keeps the pinned state and shows it with setPinned()
    - set(hex): updates the picker UI from outside, without calling onChange
+   - setPinned(on): shows the pin button as pressed and a badge on the color button (no effect without onPin)
    - close():  closes the popover */
-function createColorPicker({mount,input,onChange,inline=false,palette=null,fixed=false,onPipette=null}){
+const PIN_ICON='<svg viewBox="0 0 24 24"><g transform="rotate(45 12 12)"><path d="M8 2.5h8"/><path d="M9.5 2.5v6.5L6 13.5h12L14.5 9V2.5" fill="currentColor"/><path d="M12 13.5v9"/></g></svg>';   // also used by the pin button in the toolbar
+function createColorPicker({mount,input,onChange,inline=false,palette=null,fixed=false,onPipette=null,onPin=null}){
   mount.classList.add('cp');mount.classList.toggle('inline',inline);
   const main=`
       <div class="cp-sv" tabindex="0" role="slider" aria-label="${t('picker.sv')}"><div class="cp-knob"></div></div>
       <div class="cp-hue" tabindex="0" role="slider" aria-label="${t('picker.hue')}"><div class="cp-knob"></div></div>
       <div class="cp-row"><span class="cp-prev"></span><input class="cp-hex" type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="${t('picker.hex')}">${onPipette?`<button type="button" class="cp-pick" aria-label="${t('picker.pipette')}" title="${t('picker.pipette')}"><svg viewBox="0 0 24 24"><g transform="rotate(45 12 12)"><rect x="9.5" y="-1" width="5" height="8.5" rx="2.5" fill="currentColor"/><path d="M7 8.5h10"/><path d="M9.5 8.5v10L12 23l2.5-4.5v-10"/></g></svg></button>`:''}</div>`;
-  mount.innerHTML=(inline?'':`<button type="button" class="cp-btn" aria-haspopup="dialog" aria-expanded="false" aria-label="${t('picker.button')}" title="${t('picker.button')}"><span class="cp-chip"></span></button>`)+
+  mount.innerHTML=(inline?'':`<button type="button" class="cp-btn" aria-haspopup="dialog" aria-expanded="false" aria-label="${t('picker.button')}" title="${t('picker.button')}"><span class="cp-chip"></span>${onPin?'<span class="cp-badge" hidden></span>':''}</button>`)+
     `<div class="cp-pop${palette?' has-palette':''}${fixed?' fixed':''}" role="group" aria-label="${t('picker.panel')}"${inline?'':' hidden'}>`+
-    (palette?`<div class="cp-main">${main}</div><div class="cp-swatches"></div>`:main)+`</div>`;
+    (palette?`<div class="cp-main">${main}</div><div class="cp-side"><div class="cp-swatches"></div>${onPin?`<button type="button" class="cp-pin" aria-pressed="false" aria-label="${t('picker.pin.label')}" title="${t('picker.pin.title')}">${PIN_ICON}</button>`:''}</div>`:main)+`</div>`;
   const q=sel=>mount.querySelector(sel);
   const btn=q('.cp-btn'),chip=q('.cp-chip'),pop=q('.cp-pop');
   const svEl=q('.cp-sv'),svK=svEl.firstElementChild,hueEl=q('.cp-hue'),hueK=hueEl.firstElementChild;
-  const hexIn=q('.cp-hex'),prev=q('.cp-prev'),pipBtn=q('.cp-pick');
+  const hexIn=q('.cp-hex'),prev=q('.cp-prev'),pipBtn=q('.cp-pick'),pinBtn=q('.cp-pin'),badge=q('.cp-badge');
   const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
   let h=0,s=1,v=1;
 
@@ -142,7 +146,7 @@ function createColorPicker({mount,input,onChange,inline=false,palette=null,fixed
     if(inline)return;
     e.stopPropagation();                 // keep arrows/space from panning the canvas
     if(e.key==='Escape'){e.preventDefault();close(true)}     // close only the popover, not a dialog around it
-    else if(e.key==='Enter'&&e.target!==hexIn&&!(pipBtn&&e.target===pipBtn))close(true);
+    else if(e.key==='Enter'&&e.target!==hexIn&&!(pipBtn&&e.target===pipBtn)&&!(pinBtn&&e.target===pinBtn))close(true);
   });
   function place(){
     const sideBar=!fixed&&document.documentElement.classList.contains('tb-left');   // toolbar attached to the left
@@ -177,6 +181,9 @@ function createColorPicker({mount,input,onChange,inline=false,palette=null,fixed
 
   if(pipBtn)pipBtn.addEventListener('click',()=>{if(!inline)close(false);onPipette()});
 
+  if(pinBtn)pinBtn.addEventListener('click',()=>onPin());
+  function setPinned(on){if(pinBtn)pinBtn.setAttribute('aria-pressed',String(on));if(badge)badge.hidden=!on}
+
   function set(c){
     c=(c||'').toLowerCase();
     if(!/^#[0-9a-f]{6}$/.test(c)||c===hex())return;
@@ -184,5 +191,5 @@ function createColorPicker({mount,input,onChange,inline=false,palette=null,fixed
     if(ns>0&&nv>0)h=nh;s=ns;v=nv;paint(c);
   }
   set(input.value);paint(input.value);
-  return{set,close:()=>{if(!inline)close(false)}};
+  return{set,setPinned,close:()=>{if(!inline)close(false)}};
 }

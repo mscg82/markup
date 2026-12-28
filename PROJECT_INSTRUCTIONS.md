@@ -112,7 +112,7 @@ repository's pull request list.
   long press (700 ms) = also remove the background; both ask for confirmation and are not undoable.
 - Export: merge background + layer at full resolution to JPEG (`mergedCanvas()`).
 - `localStorage` keys: `markup.bg` (JPEG data URL), `markup.ops` (operations JSON), `markup.prefs` (color, colors,
-  widths, sharp, fillMode), `markup.settings`, `markup.snapshots`, `markup.names` (last file names for Save JPEG / Export status;
+  widths, sharp, fillMode, pin), `markup.settings`, `markup.snapshots`, `markup.names` (last file names for Save JPEG / Export status;
   forgotten when the canvas is cleared or replaced), `markup.toolbar`.
 - Offline: `sw.js` uses stale-while-revalidate. When a cached file is added, add it to `ASSETS`. After a deploy users
   must reload twice to get the new version.
@@ -205,11 +205,24 @@ ops/preferences and replays. Entries in older formats are dropped at load.
   (null for erase/pan); `curCKey` is the tool the color controls edit; `loadToolColor()` runs when a tool is chosen,
   `colorChosen(c)` when the user picks a color, `syncColor()` shows `colors[curCKey]`. The hidden `#color` input always
   mirrors the current tool's color, so drawing code keeps reading it.
-- Persistence: `markup.prefs` `{color,colors,widths,sharp,fillMode}`; exported status is `version:2` with
-  `preferences:{color,colors,widths,fillMode}`; snapshots store the same. `applyWidths(w,leg)` and `applyColors(c,leg)` also read
+- Persistence: `markup.prefs` `{color,colors,widths,sharp,fillMode,pin}`; exported status is `version:2` with
+  `preferences:{color,colors,widths,fillMode,pin}`; snapshots store the same. `applyWidths(w,leg)` and `applyColors(c,leg)` also read
   the legacy single values (prefs `draw`/`erase`/`stencil` widths and single `color`; status/snapshot `drawWidth`/
   `eraseWidth`/`stencilWidth`), applied to every tool of the group before the per-tool values. Keep that backward
   compatibility.
+
+### Pin color
+
+- `pinned`/`pinColor`; `toolColor()` is the color in use (the pinned one, or `colors[curCKey]`). `colorChosen()` writes to
+  `pinColor` while pinned, so `colors` never changes in that mode. `togglePin()` pins the color shown, or goes back to the
+  tool's color; a shape not placed yet keeps its color. `syncColor()` also updates both buttons and the badge.
+- Saved as `pin:{on,color}` in `markup.prefs`, the exported status and the snapshots; `applyPin()` ignores a missing or
+  invalid one, so older saves leave the current state.
+- Two buttons, one visible at a time: `.cp-pin` inside the popup, below the palette (`createColorPicker({onPin})`,
+  toolbar picker only: owner's choice), and `#pinBtn` in the toolbar where the palette `#sw` is outside the popup. Both use
+  `PIN_ICON` (icon approved by the owner). The badge is `.cp-badge` on the color button, shown by `picker.setPinned()`.
+- `MIN_INLINE_WIDTH` is 208 (it was 250) to make room for `#pinBtn` without moving the window width (1269 px) from which
+  the inline slider is shown in a one-row toolbar.
 
 ### Pipette (color pick-up mode)
 
@@ -229,7 +242,7 @@ ops/preferences and replays. Entries in older formats are dropped at load.
 - `layoutWidth()` adds `vexp` to the header when the toolbar is on the left and the expanded controls fit
   (`header.scrollHeight <= clientHeight`). In `vexp` the `.gw` group is a 2-column grid: left the color button `#cp`
   (its popup keeps square/hue/hex only; the palette inside it is hidden) with the quick palette `#sw` below it (2
-  columns of 28 px circles); right `#wv` above the width slider `#width` (inside `.wslot`), rotated -90deg (a transform,
+  columns of 28 px circles) and `#pinBtn`; right `#wv` above the width slider `#width` (inside `.wslot`), rotated -90deg (a transform,
   which works in old Chrome, unlike vertical range inputs) and as tall as the palette. If it does not fit, `vexp` is
   removed and `wpop` added (buttons with popups). Top toolbar: unchanged (`wpop` only when the inline slider is shorter
   than `MIN_INLINE_WIDTH`).
